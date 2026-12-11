@@ -19,22 +19,24 @@ class Utils
      * Objects are identified by spl_object_id(): stable while the object is alive,
      * which holds for entities inside one UnitOfWork (it keeps one instance per identity).
      *
-     * @param array<array-key, mixed> $values
+     * @param array<array-key, mixed>       $values
+     * @param \Closure(object): string|null $objectKey replaces the in-process object identity,
+     *                                                 e.g. with an identifier shared between processes
      */
-    public static function hash(array $values): string
+    public static function hash(array $values, ?\Closure $objectKey = null): string
     {
-        return \hash('xxh128', self::encode($values));
+        return \hash('xxh128', self::encode($values, $objectKey));
     }
 
-    private static function encode(mixed $value): string
+    private static function encode(mixed $value, ?\Closure $objectKey): string
     {
         return match (true) {
             null === $value => 'n;',
             \is_scalar($value) => \serialize($value),
             $value instanceof \DateTimeInterface => 'D'.\serialize($value->format('Y-m-d\TH:i:s.uP')),
             $value instanceof \UnitEnum => 'E'.\serialize($value::class.'::'.$value->name),
-            \is_object($value) => 'o'.\spl_object_id($value).';',
-            \is_array($value) => self::encodeArray($value),
+            \is_object($value) => 'o'.($objectKey ? \serialize($objectKey($value)) : \spl_object_id($value).';'),
+            \is_array($value) => self::encodeArray($value, $objectKey),
             default => throw new \InvalidArgumentException(\sprintf('Unsupported condition value type: %s', \get_debug_type($value))),
         };
     }
@@ -42,11 +44,11 @@ class Utils
     /**
      * @param array<array-key, mixed> $values
      */
-    private static function encodeArray(array $values): string
+    private static function encodeArray(array $values, ?\Closure $objectKey): string
     {
         $out = 'a'.\count($values).'{';
         foreach ($values as $key => $value) {
-            $out .= \serialize($key).self::encode($value);
+            $out .= \serialize($key).self::encode($value, $objectKey);
         }
 
         return $out.'}';

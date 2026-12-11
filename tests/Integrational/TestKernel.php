@@ -41,7 +41,7 @@ final class TestKernel extends Kernel
         ]);
         $container->extension('doctrine', [
             'dbal' => [
-                'url' => 'sqlite:///:memory:',
+                'url' => \getenv('SORT_TEST_DB_URL') ?: 'sqlite:///:memory:',
             ],
             'orm' => [
                 'second_level_cache' => [

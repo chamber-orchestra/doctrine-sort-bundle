@@ -13,6 +13,7 @@ namespace ChamberOrchestra\DoctrineSortBundle\EventSubscriber;
 
 use ChamberOrchestra\DoctrineSortBundle\Mapping\Configuration\SortConfiguration;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Collector;
+use ChamberOrchestra\DoctrineSortBundle\Sort\Lock\GroupLocker;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Orm\ChangeSetMap;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Orm\Helper\DiffHelper;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Processor;
@@ -20,6 +21,7 @@ use ChamberOrchestra\DoctrineSortBundle\Sort\RepositoryFactory;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Sorter;
 use ChamberOrchestra\MetadataBundle\EventSubscriber\AbstractDoctrineListener;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Event\PostFlushEventArgs;
 use Doctrine\ORM\Events;
@@ -49,6 +51,7 @@ class SortSubscriber extends AbstractDoctrineListener
 
     public function __construct(
         private readonly Processor $processor = new Processor(),
+        private readonly GroupLocker $locker = new GroupLocker(),
     ) {
     }
 
@@ -61,6 +64,7 @@ class SortSubscriber extends AbstractDoctrineListener
         $map = null;
 
         try {
+            $this->lockGroups($em);
             foreach ($this->getScheduledEntityInsertions($em, $class = SortConfiguration::class) as $arg) {
                 ($collector ??= $this->getCollector($args))->addInsertion($map ??= $this->getChangeSetMap($args), $arg);
             }
@@ -94,6 +98,49 @@ class SortSubscriber extends AbstractDoctrineListener
         }
 
         $this->clearState($args->getObjectManager());
+    }
+
+    /**
+     * Takes the group locks of every scheduled change up front, before any position is read.
+     */
+    private function lockGroups(ObjectManager $em): void
+    {
+        if (!$em instanceof EntityManagerInterface || !$em->getConnection()->isTransactionActive()) {
+            return;
+        }
+
+        $this->locker->lock($em, $this->scheduledGroups($em));
+    }
+
+    /**
+     * @return \Generator<array{0: string, 1: string, 2: array<string, mixed>}>
+     */
+    private function scheduledGroups(EntityManagerInterface $em): \Generator
+    {
+        $diff = new DiffHelper($em);
+        $class = SortConfiguration::class;
+        // [scheduled changes, lock the old group, lock the new group]
+        foreach ([
+            [$this->getScheduledEntityInsertions($em, $class), false, true],
+            [$this->getScheduledEntityUpdates($em, $class), true, true],
+            [$this->getScheduledEntityDeletions($em, $class), true, false],
+        ] as [$scheduled, $old, $new]) {
+            foreach ($scheduled as $arg) {
+                if ($old && $new && !$diff->hasChangedFields($arg)) {
+                    continue;
+                }
+                /** @var SortConfiguration $config */
+                $config = $arg->configuration;
+                $table = $em->getClassMetadata($arg->getClassMetadata()->rootEntityName)->getTableName();
+                [$oldCondition, $newCondition] = $diff->getGroupingFieldChangeSet($arg);
+                if ($old) {
+                    yield [$table, $config->getSortField(), $oldCondition];
+                }
+                if ($new) {
+                    yield [$table, $config->getSortField(), $newCondition];
+                }
+            }
+        }
     }
 
     private function clearState(ObjectManager $em): void

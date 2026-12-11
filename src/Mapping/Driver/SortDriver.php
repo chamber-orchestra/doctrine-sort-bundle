@@ -54,7 +54,7 @@ class SortDriver extends AbstractMappingDriver
             $sortAttr = $attr;
         }
 
-        if (null === $sortProperty || null === $sortAttr) {
+        if (null === $sortProperty) {
             return;
         }
 

@@ -1,0 +1,152 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the ChamberOrchestra package.
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Tests\Integrational\Concurrency;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
+use Tests\Fixtures\Entity\SimpleSortableEntity;
+use Tests\Integrational\IntegrationTestCase;
+
+/**
+ * Two real PostgreSQL connections: this process holds an open transaction while a
+ * child process runs a competing operation in its own connection.
+ */
+final class ConcurrentSortTest extends IntegrationTestCase
+{
+    /** @var resource|null */
+    private $process;
+    /** @var resource[] */
+    private array $pipes = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        if (!$this->getEntityManager()->getConnection()->getDatabasePlatform() instanceof PostgreSQLPlatform) {
+            self::markTestSkipped('Concurrency tests need PostgreSQL (set SORT_TEST_DB_URL).');
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        if (\is_resource($this->process)) {
+            \proc_terminate($this->process);
+            \proc_close($this->process);
+        }
+        $this->process = null;
+        $connection = $this->getEntityManager()->getConnection();
+        while ($connection->isTransactionActive()) {
+            $connection->rollBack();
+        }
+        parent::tearDown();
+    }
+
+    public function testConcurrentInsertsGetDistinctPositions(): void
+    {
+        $em = $this->getEntityManager();
+        $em->persist(new SimpleSortableEntity(1));
+        $em->persist(new SimpleSortableEntity(2));
+        $em->flush();
+
+        $em->getConnection()->beginTransaction();
+        $em->persist(new SimpleSortableEntity(10));
+        $em->flush();
+
+        $this->startWorker(['op' => 'insert', 'id' => 11]);
+        $this->assertWorkerBlockedOnLock($em->getConnection());
+
+        $em->getConnection()->commit();
+        $this->finishWorker();
+
+        self::assertSame([1, 2, 10, 11], $this->idsByPosition());
+    }
+
+    public function testConcurrentReordersKeepBothMoves(): void
+    {
+        $em = $this->getEntityManager();
+        foreach ([1, 2, 3, 4, 5] as $id) {
+            $em->persist(new SimpleSortableEntity($id));
+        }
+        $em->flush();
+
+        $em->getConnection()->beginTransaction();
+        $em->find(SimpleSortableEntity::class, 5)->setSortOrder(1);
+        $em->flush();
+
+        $this->startWorker(['op' => 'move', 'id' => 1, 'pos' => 5]);
+        $this->assertWorkerBlockedOnLock($em->getConnection());
+
+        $em->getConnection()->commit();
+        $this->finishWorker();
+
+        // serial order: 5 moved to the front, then 1 moved to the end
+        self::assertSame([5, 2, 3, 4, 1], $this->idsByPosition());
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     */
+    private function startWorker(array $job): void
+    {
+        $this->process = \proc_open(
+            [\PHP_BINARY, __DIR__.'/worker.php', \json_encode($job, \JSON_THROW_ON_ERROR)],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $this->pipes,
+            null,
+            ['SORT_TEST_DB_URL' => (string) \getenv('SORT_TEST_DB_URL')] + $_ENV + ['PATH' => (string) \getenv('PATH')],
+        );
+        self::assertIsResource($this->process);
+        \stream_set_blocking($this->pipes[1], false);
+    }
+
+    private function assertWorkerBlockedOnLock(Connection $connection): void
+    {
+        $deadline = \microtime(true) + 15;
+        while (\microtime(true) < $deadline) {
+            if ((int) $connection->fetchOne("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted") > 0) {
+                return;
+            }
+            if (!\proc_get_status($this->process)['running']) {
+                self::fail('Competing process finished without waiting for the group lock: '.$this->workerOutput());
+            }
+            \usleep(50_000);
+        }
+        self::fail('Competing process neither finished nor waited for the group lock');
+    }
+
+    private function finishWorker(): void
+    {
+        $deadline = \microtime(true) + 30;
+        while (\proc_get_status($this->process)['running'] && \microtime(true) < $deadline) {
+            \usleep(50_000);
+        }
+        $output = $this->workerOutput();
+        self::assertStringContainsString('done', $output);
+    }
+
+    private function workerOutput(): string
+    {
+        return (string) \stream_get_contents($this->pipes[1]).(string) \stream_get_contents($this->pipes[2]);
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function idsByPosition(): array
+    {
+        $table = $this->getEntityManager()->getClassMetadata(SimpleSortableEntity::class)->getTableName();
+        $rows = $this->getEntityManager()->getConnection()->fetchAllAssociative(\sprintf('SELECT id, sortOrder AS pos FROM %s ORDER BY sortOrder, id', $table));
+        $positions = \array_column($rows, 'pos');
+        self::assertSame(\range(1, \count($rows)), \array_map('intval', $positions), 'positions must be unique and contiguous');
+
+        return \array_map('intval', \array_column($rows, 'id'));
+    }
+}
