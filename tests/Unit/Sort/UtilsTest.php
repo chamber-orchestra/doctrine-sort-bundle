@@ -40,4 +40,53 @@ final class UtilsTest extends TestCase
             \fclose($resource);
         }
     }
+
+    public function testHashIsUnambiguousAcrossGroupBoundaries(): void
+    {
+        self::assertNotSame(
+            Utils::hash(['x' => 'a|s:b', 'y' => 'c']),
+            Utils::hash(['x' => 'a', 'y' => 'b|s:c']),
+        );
+    }
+
+    public function testHashKeepsKeysTypesAndOrder(): void
+    {
+        self::assertNotSame(Utils::hash(['a' => 1]), Utils::hash(['b' => 1]));
+        self::assertNotSame(Utils::hash(['a' => 1]), Utils::hash(['a' => '1']));
+        self::assertNotSame(Utils::hash(['a' => true]), Utils::hash(['a' => 1]));
+        self::assertNotSame(Utils::hash(['a' => null]), Utils::hash(['a' => 'n']));
+        self::assertNotSame(Utils::hash(['a' => 1.0]), Utils::hash(['a' => 1]));
+        self::assertNotSame(Utils::hash(['a' => 0.1 + 0.2]), Utils::hash(['a' => 0.3]));
+        self::assertNotSame(Utils::hash(['a' => [1, 2]]), Utils::hash(['a' => [2, 1]]));
+        self::assertSame(Utils::hash(['a' => 1, 'b' => 2]), Utils::hash(['a' => 1, 'b' => 2]));
+    }
+
+    public function testHashKeepsDatePrecisionAndInstant(): void
+    {
+        self::assertNotSame(
+            Utils::hash(['d' => new \DateTimeImmutable('2024-01-01 10:00:00.000001')]),
+            Utils::hash(['d' => new \DateTimeImmutable('2024-01-01 10:00:00.000002')]),
+        );
+        self::assertSame(
+            Utils::hash(['d' => new \DateTime('2024-01-01 10:00:00.5')]),
+            Utils::hash(['d' => new \DateTimeImmutable('2024-01-01 10:00:00.5')]),
+        );
+    }
+
+    public function testHashObjectIdentityAndEnums(): void
+    {
+        $a = new \stdClass();
+        $b = new \stdClass();
+
+        self::assertSame(Utils::hash(['o' => $a]), Utils::hash(['o' => $a]));
+        self::assertNotSame(Utils::hash(['o' => $a]), Utils::hash(['o' => $b]));
+        self::assertNotSame(Utils::hash(['e' => Suit::Hearts]), Utils::hash(['e' => Suit::Spades]));
+        self::assertSame(Utils::hash(['e' => Suit::Hearts]), Utils::hash(['e' => Suit::Hearts]));
+    }
+}
+
+enum Suit: string
+{
+    case Hearts = 'h';
+    case Spades = 's';
 }
