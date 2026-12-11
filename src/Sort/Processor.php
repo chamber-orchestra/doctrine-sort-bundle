@@ -43,7 +43,7 @@ readonly class Processor
             }
         }
 
-        $entities = $this->loadEntities($em, $meta, $idField, $vector);
+        $entities = $this->loadEntities($em, $meta, $idField, $field, $vector);
 
         /** @var Pair $pair */
         foreach ($vector as $pair) {
@@ -156,7 +156,7 @@ readonly class Processor
      *
      * @return array<int|string, object>
      */
-    private function loadEntities(EntityManagerInterface $em, ClassMetadata $meta, string $idField, Seq $vector): array
+    private function loadEntities(EntityManagerInterface $em, ClassMetadata $meta, string $idField, string $sortField, Seq $vector): array
     {
         /** @var list<int|string> $ids */
         $ids = [];
@@ -166,13 +166,20 @@ readonly class Processor
         }
 
         // Batch-load existing entities from database (1 query instead of N)
-        $dql = \sprintf('SELECT e FROM %s e WHERE e.%s IN (:ids)', $meta->getName(), $idField);
-        /** @var list<object> $result */
+        $dql = \sprintf('SELECT e, e.%s AS fresh FROM %s e WHERE e.%s IN (:ids)', $sortField, $meta->getName(), $idField);
+        /** @var list<array{0: object, fresh: mixed}> $result */
         $result = $em->createQuery($dql)->setParameter('ids', $ids)->getResult();
 
+        $uow = $em->getUnitOfWork();
         /** @var array<int|string, object> $map */
         $map = [];
-        foreach ($result as $entity) {
+        foreach ($result as ['0' => $entity, 'fresh' => $fresh]) {
+            // a managed instance loaded before the group lock keeps its stale position, and an update that
+            // equals the stale value would be skipped: bring unscheduled instances in step with the row
+            if (!$uow->isEntityScheduled($entity)) {
+                $meta->setFieldValue($entity, $sortField, $fresh);
+                $uow->setOriginalEntityProperty(\spl_object_id($entity), $sortField, $fresh);
+            }
             $id = $meta->getFieldValue($entity, $idField);
             if ($id instanceof \Stringable) {
                 $id = (string) $id;

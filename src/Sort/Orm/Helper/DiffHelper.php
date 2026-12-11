@@ -13,13 +13,63 @@ namespace ChamberOrchestra\DoctrineSortBundle\Sort\Orm\Helper;
 
 use ChamberOrchestra\DoctrineSortBundle\Mapping\Configuration\SortConfiguration;
 use ChamberOrchestra\MetadataBundle\Helper\MetadataArgs;
+use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\EntityManagerInterface;
 
-readonly class DiffHelper
+class DiffHelper
 {
+    /** @var array<int, array<string, mixed>> object id => column values read from the database under the group lock */
+    private array $fresh = [];
+
     public function __construct(
         private EntityManagerInterface $em,
     ) {
+    }
+
+    /**
+     * Re-reads the sort and the plain grouping columns of an updated/deleted entity. Entities are usually
+     * loaded before the group lock is taken, so the loaded values may be stale; once the lock is held
+     * the database row is the truth for the "old" position and group. Associations are not re-read.
+     *
+     * @return bool whether a grouping value differs from the one the loaded state implied
+     */
+    public function refresh(MetadataArgs $args): bool
+    {
+        /** @var SortConfiguration $config */
+        $config = $args->configuration;
+        $meta = $args->getClassMetadata();
+        $entity = $args->entity;
+        $ids = $meta->getIdentifierValues($entity);
+        if (1 !== \count($ids)) {
+            return false;
+        }
+
+        $fields = [$config->getSortField()];
+        foreach ($config->getGroupingFields() as $field) {
+            if ($meta->hasField($field)) {
+                $fields[] = $field;
+            }
+        }
+        $select = [];
+        foreach ($fields as $i => $field) {
+            $select[] = \sprintf('e.%s AS f%d', $field, $i);
+        }
+        $dql = \sprintf('SELECT %s FROM %s e WHERE e.%s = :id', \implode(', ', $select), $meta->getName(), \array_key_first($ids));
+        /** @var array<string, mixed>|null $row */
+        $row = $this->em->createQuery($dql)->setParameter('id', \reset($ids))->getOneOrNullResult(AbstractQuery::HYDRATE_SCALAR);
+        if (null === $row) {
+            return false;
+        }
+
+        [$before] = $this->getGroupingFieldChangeSet($args);
+        $values = [];
+        foreach ($fields as $i => $field) {
+            $values[$field] = $row['f'.$i];
+        }
+        $this->fresh[\spl_object_id($entity)] = $values;
+        [$after] = $this->getGroupingFieldChangeSet($args);
+
+        return $before != $after;
     }
 
     /**
@@ -34,13 +84,14 @@ readonly class DiffHelper
         $config = $args->configuration;
         $sortField = $config->getSortField();
 
+        $fresh = $this->fresh[\spl_object_id($entity)] ?? [];
         if (isset($set[$sortField])) {
             /** @var array{0: int|null, 1: int|null} */
-            return $set[$sortField];
+            return [$fresh[$sortField] ?? $set[$sortField][0], $set[$sortField][1]];
         }
 
         /** @var int|null $value */
-        $value = $args->getClassMetadata()->getFieldValue($entity, $sortField);
+        $value = $fresh[$sortField] ?? $args->getClassMetadata()->getFieldValue($entity, $sortField);
 
         return [$value, $value];
     }
@@ -55,6 +106,7 @@ readonly class DiffHelper
         $set = $uow->getEntityChangeSet($entity = $args->entity);
         /** @var SortConfiguration $config */
         $config = $args->configuration;
+        $fresh = $this->fresh[\spl_object_id($entity)] ?? [];
 
         /** @var array<string, mixed> $oldCondition */
         $oldCondition = [];
@@ -63,13 +115,13 @@ readonly class DiffHelper
         foreach ($config->getGroupingFields() as $field) {
             if (isset($set[$field])) {
                 [$old, $new] = $set[$field];
-                $oldCondition[$field] = $old;
+                $oldCondition[$field] = \array_key_exists($field, $fresh) ? $fresh[$field] : $old;
                 $newCondition[$field] = $new;
 
                 continue;
             }
 
-            $value = $args->getClassMetadata()->getFieldValue($entity, $field);
+            $value = \array_key_exists($field, $fresh) ? $fresh[$field] : $args->getClassMetadata()->getFieldValue($entity, $field);
             $oldCondition[$field] = $newCondition[$field] = $value;
         }
 

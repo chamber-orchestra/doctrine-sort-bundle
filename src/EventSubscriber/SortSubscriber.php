@@ -41,6 +41,10 @@ class SortSubscriber extends AbstractDoctrineListener
      */
     private array $changeSetMaps = [];
     /**
+     * @var array<int, DiffHelper>
+     */
+    private array $diffHelpers = [];
+    /**
      * @var array<int, Sorter>
      */
     private array $sorters = [];
@@ -65,6 +69,7 @@ class SortSubscriber extends AbstractDoctrineListener
 
         try {
             $this->lockGroups($em);
+            $this->refreshLockedState($em);
             foreach ($this->getScheduledEntityInsertions($em, $class = SortConfiguration::class) as $arg) {
                 ($collector ??= $this->getCollector($args))->addInsertion($map ??= $this->getChangeSetMap($args), $arg);
             }
@@ -113,11 +118,35 @@ class SortSubscriber extends AbstractDoctrineListener
     }
 
     /**
+     * The entities were loaded before the locks were taken: re-read their old position and group
+     * from the database, and lock the groups that turn out to differ.
+     */
+    private function refreshLockedState(ObjectManager $em): void
+    {
+        if (!$em instanceof EntityManagerInterface || !$em->getConnection()->isTransactionActive()) {
+            return;
+        }
+
+        $diff = $this->getDiffHelper($em);
+        $class = SortConfiguration::class;
+        $groupsMoved = false;
+        foreach ([$this->getScheduledEntityUpdates($em, $class), $this->getScheduledEntityDeletions($em, $class)] as $scheduled) {
+            foreach ($scheduled as $arg) {
+                $groupsMoved = $diff->refresh($arg) || $groupsMoved;
+            }
+        }
+        if ($groupsMoved) {
+            // shortcut: groups discovered only now are locked after the first batch, so the global lock order is not kept for them
+            $this->locker->lock($em, $this->scheduledGroups($em));
+        }
+    }
+
+    /**
      * @return \Generator<array{0: string, 1: string, 2: array<string, mixed>}>
      */
     private function scheduledGroups(EntityManagerInterface $em): \Generator
     {
-        $diff = new DiffHelper($em);
+        $diff = $this->getDiffHelper($em);
         $class = SortConfiguration::class;
         // [scheduled changes, lock the old group, lock the new group]
         foreach ([
@@ -146,7 +175,7 @@ class SortSubscriber extends AbstractDoctrineListener
     private function clearState(ObjectManager $em): void
     {
         $id = \spl_object_id($em);
-        unset($this->changeSetMaps[$id], $this->sorters[$id], $this->collectors[$id], $this->repositoryFactory[$id]);
+        unset($this->diffHelpers[$id], $this->changeSetMaps[$id], $this->sorters[$id], $this->collectors[$id], $this->repositoryFactory[$id]);
     }
 
     private function recover(ChangeSetMap $map, ManagerEventArgs $args): void
@@ -169,8 +198,15 @@ class SortSubscriber extends AbstractDoctrineListener
     {
         return $this->collectors[\spl_object_id($em = $args->getObjectManager())] ??= new Collector(
             $this->getRepositoryFactory($em),
-            new DiffHelper($em),
+            $this->getDiffHelper($em),
         );
+    }
+
+    private function getDiffHelper(EntityManagerInterface|ObjectManager $em): DiffHelper
+    {
+        \assert($em instanceof EntityManagerInterface);
+
+        return $this->diffHelpers[\spl_object_id($em)] ??= new DiffHelper($em);
     }
 
     private function getChangeSetMap(ManagerEventArgs $args): ChangeSetMap

@@ -51,13 +51,14 @@ final class ProcessorTest extends TestCase
         $entity = new ProcessorEntity();
 
         $uow = $this->createMock(UnitOfWork::class);
+        $uow->method('isEntityScheduled')->willReturn(true);
         $uow->expects(self::once())
             ->method('recomputeSingleEntityChangeSet')
             ->with($metadata, $entity);
 
         $query = $this->createMock(\Doctrine\ORM\Query::class);
         $query->method('setParameter')->willReturnSelf();
-        $query->method('getResult')->willReturn([$entity]);
+        $query->method('getResult')->willReturn([[$entity, 'fresh' => 0]]);
 
         $em = $this->createMock(EntityManagerInterface::class);
         $em->method('getUnitOfWork')->willReturn($uow);
