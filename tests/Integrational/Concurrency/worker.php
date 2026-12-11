@@ -9,7 +9,9 @@ declare(strict_types=1);
  * file that was distributed with this source code.
  */
 
+use ChamberOrchestra\DoctrineSortBundle\Exception\RuntimeException;
 use Doctrine\ORM\EntityManagerInterface;
+use Tests\Fixtures\Entity\CachedChildSortableEntity;
 use Tests\Fixtures\Entity\SimpleSortableEntity;
 use Tests\Integrational\TestKernel;
 
@@ -23,13 +25,20 @@ $kernel->boot();
 /** @var EntityManagerInterface $em */
 $em = $kernel->getContainer()->get('doctrine')->getManager();
 
-$em->wrapInTransaction(static function () use ($em, $job): void {
-    if ('insert' === $job['op']) {
-        $em->persist(new SimpleSortableEntity($job['id'], $job['pos'] ?? 0));
-    } else {
-        $em->find(SimpleSortableEntity::class, $job['id'])->setSortOrder($job['pos']);
-    }
-    $em->flush();
-});
+try {
+    $em->wrapInTransaction(static function () use ($em, $job): void {
+        if ('insert' === $job['op']) {
+            $em->persist(new SimpleSortableEntity($job['id'], $job['pos'] ?? 0));
+        } elseif ('childMove' === $job['op']) {
+            $em->find(CachedChildSortableEntity::class, $job['id'])->setSortOrder($job['pos']);
+        } else {
+            $em->find(SimpleSortableEntity::class, $job['id'])->setSortOrder($job['pos']);
+        }
+        $em->flush();
+    });
+} catch (RuntimeException $e) {
+    echo "refused\n";
 
+    return;
+}
 echo "done\n";

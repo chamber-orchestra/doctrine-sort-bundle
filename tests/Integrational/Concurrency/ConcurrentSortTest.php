@@ -174,6 +174,32 @@ final class ConcurrentSortTest extends IntegrationTestCase
         }
     }
 
+    public function testFlushIsRefusedAndRolledBackWhenTheGroupMovesWhileWaitingForTheLock(): void
+    {
+        $em = $this->getEntityManager();
+        [$a, $b] = [new CachedParentEntity(1), new CachedParentEntity(2)];
+        $em->persist($a);
+        $em->persist($b);
+        foreach ([[1, $a], [2, $a], [3, $b], [4, $b]] as [$id, $parent]) {
+            $em->persist(new CachedChildSortableEntity($id, $parent));
+        }
+        $em->flush();
+
+        // this transaction holds the locks of both groups and has moved child 1 from A to B (uncommitted)
+        $em->getConnection()->beginTransaction();
+        $em->find(CachedChildSortableEntity::class, 1)->setParent($b);
+        $em->flush();
+
+        // the worker still sees child 1 in A, locks A and blocks
+        $this->startWorker(['op' => 'childMove', 'id' => 1, 'pos' => 2]);
+        $this->assertWorkerBlockedOnLock($em->getConnection());
+        $em->getConnection()->commit();
+
+        // once it holds the lock the worker re-reads the group (now B), refuses and rolls back
+        $this->finishWorker('refused');
+        self::assertSame(['1:2:1', '2:1:1', '3:2:2', '4:2:3'], $this->childRows());
+    }
+
     public function testIntentionalGroupChangeAndNullableGroupStillWork(): void
     {
         $em = $this->getEntityManager();
@@ -238,14 +264,14 @@ final class ConcurrentSortTest extends IntegrationTestCase
         self::fail('Competing process neither finished nor waited for the group lock');
     }
 
-    private function finishWorker(): void
+    private function finishWorker(string $expected = 'done'): void
     {
         $deadline = \microtime(true) + 30;
         while (\proc_get_status($this->process)['running'] && \microtime(true) < $deadline) {
             \usleep(50_000);
         }
         $output = $this->workerOutput();
-        self::assertStringContainsString('done', $output);
+        self::assertStringContainsString($expected, $output);
     }
 
     private function workerOutput(): string
