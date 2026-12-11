@@ -117,23 +117,31 @@ class SortSubscriber extends AbstractDoctrineListener
             return;
         }
 
-        $this->refreshState($em);
+        $this->refreshState($em, true);
         $this->locker->lock($em, $this->scheduledGroups($em));
-        if ($this->refreshState($em)) {
+        if ($this->refreshState($em, false)) {
             throw new RuntimeException('A sorted entity changed its group while the sort groups were being locked; retry the whole transaction.');
         }
     }
 
     /**
+     * @param bool $peek the read before the lock, which only serves to discover the groups to lock: an entity
+     *                   without grouping fields has a single group whatever the row holds, so it is read once, under the lock
+     *
      * @return bool whether a grouping value differs from the one known before this re-read
      */
-    private function refreshState(EntityManagerInterface $em): bool
+    private function refreshState(EntityManagerInterface $em, bool $peek): bool
     {
         $diff = $this->getDiffHelper($em);
         $class = SortConfiguration::class;
         $groupsMoved = false;
         foreach ([$this->getScheduledEntityUpdates($em, $class), $this->getScheduledEntityDeletions($em, $class)] as $scheduled) {
             foreach ($scheduled as $arg) {
+                /** @var SortConfiguration $config */
+                $config = $arg->configuration;
+                if ($peek && [] === $config->getGroupingFields()) {
+                    continue;
+                }
                 $groupsMoved = $diff->refresh($arg) || $groupsMoved;
             }
         }

@@ -1,0 +1,118 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is part of the ChamberOrchestra package.
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Tests\Integrational;
+
+use Doctrine\DBAL\Configuration;
+use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Logging\Middleware;
+use Doctrine\ORM\EntityManager;
+use Psr\Log\AbstractLogger;
+use Tests\Fixtures\Entity\CachedChildSortableEntity;
+use Tests\Fixtures\Entity\CachedParentEntity;
+use Tests\Fixtures\Entity\SimpleSortableEntity;
+
+/**
+ * The group lock re-reads the sort/grouping columns of every updated or deleted entity. An entity without
+ * grouping fields has no group to discover before the lock is taken, so it must be read once, not twice.
+ */
+final class RefreshQueryCountTest extends IntegrationTestCase
+{
+    public function testUngroupedEntityIsReadOncePerFlush(): void
+    {
+        $em = $this->entityManagerWithQueryLog($queries);
+        foreach ([1, 2, 3] as $id) {
+            $em->persist(new SimpleSortableEntity($id));
+        }
+        $em->flush();
+        $entity = $em->find(SimpleSortableEntity::class, 3);
+
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em, $entity): void {
+            $entity->setSortOrder(1);
+            $em->flush();
+        });
+        self::assertSame(1, $this->rereads($queries, 'SimpleSortableEntity'));
+
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em, $entity): void {
+            $em->remove($entity);
+            $em->flush();
+        });
+        self::assertSame(1, $this->rereads($queries, 'SimpleSortableEntity'));
+    }
+
+    public function testGroupedEntityIsReadBeforeAndUnderTheLock(): void
+    {
+        $em = $this->entityManagerWithQueryLog($queries);
+        $a = new CachedParentEntity(1);
+        $em->persist($a);
+        foreach ([1, 2] as $id) {
+            $em->persist(new CachedChildSortableEntity($id, $a));
+        }
+        $em->flush();
+        $child = $em->find(CachedChildSortableEntity::class, 2);
+
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em, $child): void {
+            $child->setSortOrder(1);
+            $em->flush();
+        });
+        // the group has to be known to take the lock, then re-read under it
+        self::assertSame(2, $this->rereads($queries, 'CachedChildSortableEntity'));
+    }
+
+    /**
+     * @param list<string>|null $queries
+     */
+    private function entityManagerWithQueryLog(?array &$queries): EntityManager
+    {
+        $queries = [];
+        $logger = new class($queries) extends AbstractLogger {
+            /** @param list<string> $queries */
+            public function __construct(private array &$queries)
+            {
+            }
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if (isset($context['sql'])) {
+                    $this->queries[] = (string) $context['sql'];
+                }
+            }
+        };
+
+        $em = $this->getEntityManager();
+        $dbal = new Configuration();
+        $dbal->setMiddlewares([new Middleware($logger)]);
+        $logged = new EntityManager(DriverManager::getConnection($em->getConnection()->getParams(), $dbal), $em->getConfiguration(), $em->getEventManager());
+        $this->logged = $logged;
+
+        return $logged;
+    }
+
+    /**
+     * @param list<string> $queries
+     */
+    private function rereads(array $queries, string $table): int
+    {
+        // the re-read selects the sort column by primary key from the entity table; nothing else does
+        return \count(\array_filter($queries, static fn (string $sql): bool => 1 === \preg_match('/^SELECT \w+\.sortOrder AS \w+(, [^F]+)? FROM '.$table.' \w+ WHERE \w+\.id = \?$/', $sql)));
+    }
+
+    private ?EntityManager $logged = null;
+
+    protected function tearDown(): void
+    {
+        $this->logged?->getConnection()->close();
+        parent::tearDown();
+    }
+}
