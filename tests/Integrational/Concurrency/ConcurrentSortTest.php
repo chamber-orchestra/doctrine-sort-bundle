@@ -11,8 +11,12 @@ declare(strict_types=1);
 
 namespace Tests\Integrational\Concurrency;
 
+use ChamberOrchestra\DoctrineSortBundle\Exception\RuntimeException;
+use ChamberOrchestra\DoctrineSortBundle\Sort\Lock\GroupLocker;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
+use Doctrine\ORM\EntityManager;
 use Tests\Fixtures\Entity\SimpleSortableEntity;
 use Tests\Integrational\IntegrationTestCase;
 
@@ -89,6 +93,48 @@ final class ConcurrentSortTest extends IntegrationTestCase
 
         // serial order: 5 moved to the front, then 1 moved to the end
         self::assertSame([5, 2, 3, 4, 1], $this->idsByPosition());
+    }
+
+    public function testGroupKeyedByUnmanagedObjectIsRefused(): void
+    {
+        $em = $this->getEntityManager();
+        $em->getConnection()->beginTransaction();
+
+        $this->expectException(RuntimeException::class);
+        new GroupLocker()->lock($em, [['t', 'sortOrder', ['parent' => new \stdClass()]]]);
+    }
+
+    public function testStaleLoadedEntityIsMovedFromItsCurrentDatabaseState(): void
+    {
+        $em1 = $this->getEntityManager();
+        foreach ([1, 2, 3, 4, 5, 6] as $id) {
+            $em1->persist(new SimpleSortableEntity($id));
+        }
+        $em1->flush();
+
+        $em2 = new EntityManager(DriverManager::getConnection($em1->getConnection()->getParams()), $em1->getConfiguration(), $em1->getEventManager());
+        try {
+            // EM2 loads everything before EM1 changes the order
+            $stale = [];
+            foreach ($em2->getRepository(SimpleSortableEntity::class)->findAll() as $entity) {
+                $stale[$entity->getId()] = $entity;
+            }
+
+            $em1->wrapInTransaction(static function () use ($em1): void {
+                $em1->find(SimpleSortableEntity::class, 5)->setSortOrder(4);
+                $em1->flush();
+            });
+
+            $em2->wrapInTransaction(static function () use ($em2, $stale): void {
+                $stale[2]->setSortOrder(5);
+                $em2->flush();
+            });
+
+            // serial order: 5 to 4 -> 1,2,3,5,4,6; then 2 to 5 -> 1,3,5,4,2,6
+            self::assertSame([1, 3, 5, 4, 2, 6], $this->idsByPosition());
+        } finally {
+            $em2->getConnection()->close();
+        }
     }
 
     /**

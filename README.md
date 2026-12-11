@@ -173,7 +173,8 @@ Notes:
 - the transaction must run at `READ COMMITTED` (the PostgreSQL default); other levels throw, because the snapshot
   would be taken before the lock is granted;
 - code that reads positions itself before the flush (for example to compute a target) is not covered by the lock;
-- entities loaded before the lock was taken keep their loaded state; refresh them if concurrent writers are expected;
+- once the locks are held, the bundle re-reads the sort value and the plain (non-association) grouping columns of updated and deleted entities from the database and uses those as the "old" position and group, and it refreshes the positions of the neighbours it shifts; other fields and association groups of entities loaded earlier stay as loaded, and a group discovered only by that re-read is locked after the first batch (outside the global lock order);
+- the lock order is stable only within one `flush()`: a transaction that flushes several times takes locks per flush, so two transactions flushing group A then B and B then A can still deadlock; put all changes of one transaction into a single flush or always touch groups in the same order;
 - other platforms (MySQL, SQLite, ...) are not locked by the bundle; use your own locking there;
 - set `lock_timeout` if you do not want writers to wait indefinitely.
 

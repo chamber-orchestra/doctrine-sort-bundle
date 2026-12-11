@@ -17,6 +17,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\Mapping\MappingException;
 
 /**
  * Serialises concurrent position changes of one sort group with PostgreSQL transaction-level
@@ -73,16 +74,18 @@ class GroupLocker
     private function objectKey(EntityManagerInterface $em): \Closure
     {
         return static function (object $object) use ($em): string {
-            $class = $object::class;
-            if ($em->getMetadataFactory()->isTransient($class)) {
-                return 'object:'.\spl_object_id($object);
+            // resolves proxies to the real class; an unmapped object has no cross-process identity, so no lock key either
+            try {
+                $meta = $em->getClassMetadata($object::class);
+            } catch (MappingException $e) {
+                throw new RuntimeException(\sprintf('Cannot lock a sort group keyed by "%s": it is not a managed entity.', $object::class), 0, $e);
             }
             $id = $em->getUnitOfWork()->getSingleIdentifierValue($object);
 
             // an entity without an identifier yet is invisible to other processes
             return null === $id
                 ? 'new:'.\spl_object_id($object)
-                : $em->getClassMetadata($class)->rootEntityName.'#'.($id instanceof \Stringable || \is_scalar($id) ? (string) $id : \serialize($id));
+                : $meta->rootEntityName.'#'.($id instanceof \Stringable || \is_scalar($id) ? (string) $id : \serialize($id));
         };
     }
 }
