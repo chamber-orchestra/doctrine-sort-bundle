@@ -35,18 +35,19 @@ final class SortSubscriberTest extends TestCase
     {
         $subscriber = new SortSubscriber();
 
-        $this->setPrivateProperty($subscriber, 'collectors', ['foo' => 'bar']);
-        $this->setPrivateProperty($subscriber, 'changeSetMaps', ['foo' => 'bar']);
-        $this->setPrivateProperty($subscriber, 'sorters', ['foo' => 'bar']);
-
         $em = $this->createStub(EntityManagerInterface::class);
         $em->method('getCache')->willReturn(null);
+        $id = \spl_object_id($em);
+
+        foreach (['collectors', 'changeSetMaps', 'sorters', 'repositoryFactory'] as $property) {
+            $this->setPrivateProperty($subscriber, $property, [$id => 'mine', -1 => 'other manager']);
+        }
 
         $subscriber->postFlush(new PostFlushEventArgs($em));
 
-        self::assertSame([], $this->getPrivateProperty($subscriber, 'collectors'));
-        self::assertSame([], $this->getPrivateProperty($subscriber, 'changeSetMaps'));
-        self::assertSame([], $this->getPrivateProperty($subscriber, 'sorters'));
+        foreach (['collectors', 'changeSetMaps', 'sorters', 'repositoryFactory'] as $property) {
+            self::assertSame([-1 => 'other manager'], $this->getPrivateProperty($subscriber, $property));
+        }
     }
 
     public function testPostFlushEvictsConfiguredCacheRegions(): void
@@ -85,7 +86,7 @@ final class SortSubscriberTest extends TestCase
         $map->getChangeSet($args);
 
         $subscriber = new SortSubscriber();
-        $this->setPrivateProperty($subscriber, 'changeSetMaps', [$em::class => $map]);
+        $this->setPrivateProperty($subscriber, 'changeSetMaps', [\spl_object_id($em) => $map]);
 
         $subscriber->postFlush(new PostFlushEventArgs($em));
     }

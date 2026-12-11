@@ -1266,4 +1266,28 @@ final class SortSubscriberIntegrationTest extends IntegrationTestCase
         $children = $parent->getChildren()->toArray();
         self::assertCount(3, $children);
     }
+
+    // ── Listener state isolation ────────────────────────────────────
+
+    public function testFailedFlushDoesNotLeakStateIntoAnotherEntityManager(): void
+    {
+        $em = $this->getEntityManager();
+        $table = $em->getClassMetadata(SimpleSortableEntity::class)->getTableName();
+        $em->getConnection()->executeStatement(\sprintf('INSERT INTO %s (id, sortOrder) VALUES (2, 5)', $table));
+
+        $em->persist(new SimpleSortableEntity(2));
+        try {
+            $em->flush();
+            self::fail('Expected unique constraint violation');
+        } catch (\Doctrine\DBAL\Exception\UniqueConstraintViolationException) {
+        }
+
+        $other = new \Doctrine\ORM\EntityManager($em->getConnection(), $em->getConfiguration(), $em->getEventManager());
+        $other->persist(new SimpleSortableEntity(3));
+        $other->flush();
+        $other->clear();
+
+        self::assertSame(6, $other->find(SimpleSortableEntity::class, 3)->getSortOrder());
+        self::assertSame(5, $other->find(SimpleSortableEntity::class, 2)->getSortOrder());
+    }
 }

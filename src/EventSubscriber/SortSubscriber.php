@@ -31,19 +31,19 @@ use Doctrine\Persistence\ObjectManager;
 class SortSubscriber extends AbstractDoctrineListener
 {
     /**
-     * @var array<class-string, Collector>
+     * @var array<int, Collector>
      */
     private array $collectors = [];
     /**
-     * @var array<class-string, ChangeSetMap>
+     * @var array<int, ChangeSetMap>
      */
     private array $changeSetMaps = [];
     /**
-     * @var array<class-string, Sorter>
+     * @var array<int, Sorter>
      */
     private array $sorters = [];
     /**
-     * @var array<class-string, RepositoryFactory>
+     * @var array<int, RepositoryFactory>
      */
     private array $repositoryFactory = [];
 
@@ -55,6 +55,8 @@ class SortSubscriber extends AbstractDoctrineListener
     public function onFlush(OnFlushEventArgs $args): void
     {
         $em = $args->getObjectManager();
+        // a previous flush of this manager may have failed before postFlush: drop its leftovers
+        $this->clearState($em);
         $collector = null;
         $map = null;
 
@@ -73,7 +75,7 @@ class SortSubscriber extends AbstractDoctrineListener
                 $this->recover($map, $args);
             }
         } catch (\Throwable $e) {
-            $this->clearState();
+            $this->clearState($em);
             throw $e;
         }
     }
@@ -91,15 +93,13 @@ class SortSubscriber extends AbstractDoctrineListener
             }
         }
 
-        $this->clearState();
+        $this->clearState($args->getObjectManager());
     }
 
-    private function clearState(): void
+    private function clearState(ObjectManager $em): void
     {
-        $this->changeSetMaps = [];
-        $this->sorters = [];
-        $this->collectors = [];
-        $this->repositoryFactory = [];
+        $id = \spl_object_id($em);
+        unset($this->changeSetMaps[$id], $this->sorters[$id], $this->collectors[$id], $this->repositoryFactory[$id]);
     }
 
     private function recover(ChangeSetMap $map, ManagerEventArgs $args): void
@@ -115,12 +115,12 @@ class SortSubscriber extends AbstractDoctrineListener
 
     private function getRepositoryFactory(ObjectManager $em): RepositoryFactory
     {
-        return $this->repositoryFactory[$em::class] ??= new RepositoryFactory($em);
+        return $this->repositoryFactory[\spl_object_id($em)] ??= new RepositoryFactory($em);
     }
 
     private function getCollector(ManagerEventArgs $args): Collector
     {
-        return $this->collectors[\get_class($em = $args->getObjectManager())] ??= new Collector(
+        return $this->collectors[\spl_object_id($em = $args->getObjectManager())] ??= new Collector(
             $this->getRepositoryFactory($em),
             new DiffHelper($em),
         );
@@ -128,11 +128,11 @@ class SortSubscriber extends AbstractDoctrineListener
 
     private function getChangeSetMap(ManagerEventArgs $args): ChangeSetMap
     {
-        return $this->changeSetMaps[\get_class($args->getObjectManager())] ??= new ChangeSetMap();
+        return $this->changeSetMaps[\spl_object_id($args->getObjectManager())] ??= new ChangeSetMap();
     }
 
     private function getSorter(ManagerEventArgs $args): Sorter
     {
-        return $this->sorters[\get_class($args->getObjectManager())] ??= new Sorter($this->getRepositoryFactory($args->getObjectManager()));
+        return $this->sorters[\spl_object_id($args->getObjectManager())] ??= new Sorter($this->getRepositoryFactory($args->getObjectManager()));
     }
 }
