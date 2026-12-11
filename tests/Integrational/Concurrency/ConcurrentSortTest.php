@@ -17,6 +17,8 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\ORM\EntityManager;
+use Tests\Fixtures\Entity\CachedChildSortableEntity;
+use Tests\Fixtures\Entity\CachedParentEntity;
 use Tests\Fixtures\Entity\SimpleSortableEntity;
 use Tests\Integrational\IntegrationTestCase;
 
@@ -135,6 +137,74 @@ final class ConcurrentSortTest extends IntegrationTestCase
         } finally {
             $em2->getConnection()->close();
         }
+    }
+
+    public function testStaleAssociationGroupIsReadFromTheDatabase(): void
+    {
+        $em1 = $this->getEntityManager();
+        [$a, $b] = [new CachedParentEntity(1), new CachedParentEntity(2)];
+        $em1->persist($a);
+        $em1->persist($b);
+        foreach ([[1, $a], [2, $a], [3, $a], [4, $b]] as [$id, $parent]) {
+            $em1->persist(new CachedChildSortableEntity($id, $parent));
+        }
+        $em1->flush();
+        $em1->clear();
+
+        $em2 = new EntityManager(DriverManager::getConnection($em1->getConnection()->getParams()), $em1->getConfiguration(), $em1->getEventManager());
+        try {
+            $stale = $em2->find(CachedChildSortableEntity::class, 2);
+
+            // EM1 moves the child from A to B and commits
+            $em1->wrapInTransaction(static function () use ($em1): void {
+                $em1->find(CachedChildSortableEntity::class, 2)->setParent($em1->find(CachedParentEntity::class, 2));
+                $em1->flush();
+            });
+            self::assertSame(['1:1:1', '2:2:2', '3:1:2', '4:2:1'], $this->childRows());
+
+            // EM2 still believes the child is in A
+            $em2->wrapInTransaction(static function () use ($em2, $stale): void {
+                $stale->setSortOrder(1);
+                $em2->flush();
+            });
+
+            self::assertSame(['1:1:1', '2:2:1', '3:1:2', '4:2:2'], $this->childRows());
+        } finally {
+            $em2->getConnection()->close();
+        }
+    }
+
+    public function testIntentionalGroupChangeAndNullableGroupStillWork(): void
+    {
+        $em = $this->getEntityManager();
+        [$a, $b] = [new CachedParentEntity(1), new CachedParentEntity(2)];
+        $em->persist($a);
+        $em->persist($b);
+        foreach ([[1, $a], [2, $a], [3, null], [4, null]] as [$id, $parent]) {
+            $em->persist(new CachedChildSortableEntity($id, $parent));
+        }
+        $em->flush();
+
+        $em->wrapInTransaction(static function () use ($em, $b): void {
+            $em->find(CachedChildSortableEntity::class, 1)->setParent($b);
+            $em->find(CachedChildSortableEntity::class, 3)->setSortOrder(2);
+            $em->flush();
+        });
+
+        self::assertSame(['1:2:1', '2:1:1', '3::2', '4::1'], $this->childRows());
+    }
+
+    /**
+     * @return list<string> "id:parent:position"
+     */
+    private function childRows(): array
+    {
+        $table = $this->getEntityManager()->getClassMetadata(CachedChildSortableEntity::class)->getTableName();
+
+        return \array_map(
+            static fn (array $r): string => \implode(':', $r),
+            $this->getEntityManager()->getConnection()->fetchAllNumeric(\sprintf('SELECT id, parent_id, sortOrder FROM %s ORDER BY id', $table))
+        );
     }
 
     /**

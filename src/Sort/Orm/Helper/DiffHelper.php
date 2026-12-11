@@ -15,6 +15,8 @@ use ChamberOrchestra\DoctrineSortBundle\Mapping\Configuration\SortConfiguration;
 use ChamberOrchestra\MetadataBundle\Helper\MetadataArgs;
 use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Mapping\ClassMetadata;
+use Doctrine\ORM\Mapping\ToOneOwningSideMapping;
 
 class DiffHelper
 {
@@ -29,7 +31,8 @@ class DiffHelper
     /**
      * Re-reads the sort and the plain grouping columns of an updated/deleted entity. Entities are usually
      * loaded before the group lock is taken, so the loaded values may be stale; once the lock is held
-     * the database row is the truth for the "old" position and group. Associations are not re-read.
+     * the database row is the truth for the "old" position and group. Single-column to-one associations
+     * are re-read by identifier and resolved to the managed reference.
      *
      * @return bool whether a grouping value differs from the one the loaded state implied
      */
@@ -46,13 +49,13 @@ class DiffHelper
 
         $fields = [$config->getSortField()];
         foreach ($config->getGroupingFields() as $field) {
-            if ($meta->hasField($field)) {
+            if ($meta->hasField($field) || $this->isSimpleAssociation($meta, $field)) {
                 $fields[] = $field;
             }
         }
         $select = [];
         foreach ($fields as $i => $field) {
-            $select[] = \sprintf('e.%s AS f%d', $field, $i);
+            $select[] = $meta->hasField($field) ? \sprintf('e.%s AS f%d', $field, $i) : \sprintf('IDENTITY(e.%s) AS f%d', $field, $i);
         }
         $dql = \sprintf('SELECT %s FROM %s e WHERE e.%s = :id', \implode(', ', $select), $meta->getName(), \array_key_first($ids));
         /** @var array<string, mixed>|null $row */
@@ -64,12 +67,35 @@ class DiffHelper
         [$before] = $this->getGroupingFieldChangeSet($args);
         $values = [];
         foreach ($fields as $i => $field) {
-            $values[$field] = $row['f'.$i];
+            $value = $row['f'.$i];
+            $values[$field] = $meta->hasField($field) || null === $value
+                ? $value
+                : $this->em->getReference($meta->getAssociationTargetClass($field), $value);
         }
         $this->fresh[\spl_object_id($entity)] = $values;
         [$after] = $this->getGroupingFieldChangeSet($args);
 
-        return $before != $after;
+        foreach ($after as $field => $value) {
+            if (\is_object($value) || \is_object($before[$field])) {
+                if ($value !== $before[$field]) {
+                    return true;
+                }
+            } elseif ($value != $before[$field]) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isSimpleAssociation(ClassMetadata $meta, string $field): bool
+    {
+        if (!$meta->isSingleValuedAssociation($field)) {
+            return false;
+        }
+        $mapping = $meta->getAssociationMapping($field);
+
+        return $mapping instanceof ToOneOwningSideMapping && 1 === \count($mapping->joinColumns);
     }
 
     /**

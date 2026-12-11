@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace ChamberOrchestra\DoctrineSortBundle\EventSubscriber;
 
+use ChamberOrchestra\DoctrineSortBundle\Exception\RuntimeException;
 use ChamberOrchestra\DoctrineSortBundle\Mapping\Configuration\SortConfiguration;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Collector;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Lock\GroupLocker;
@@ -69,7 +70,6 @@ class SortSubscriber extends AbstractDoctrineListener
 
         try {
             $this->lockGroups($em);
-            $this->refreshLockedState($em);
             foreach ($this->getScheduledEntityInsertions($em, $class = SortConfiguration::class) as $arg) {
                 ($collector ??= $this->getCollector($args))->addInsertion($map ??= $this->getChangeSetMap($args), $arg);
             }
@@ -106,7 +106,10 @@ class SortSubscriber extends AbstractDoctrineListener
     }
 
     /**
-     * Takes the group locks of every scheduled change up front, before any position is read.
+     * Entities are usually loaded before the locks are taken, so their loaded group may be stale. Peek
+     * at the database state, lock the complete set of groups in one stable order, then re-read under the
+     * locks: a group that moved in between cannot be locked in order any more, so the flush is refused
+     * (before any position is written) and the whole operation must be retried.
      */
     private function lockGroups(ObjectManager $em): void
     {
@@ -114,19 +117,18 @@ class SortSubscriber extends AbstractDoctrineListener
             return;
         }
 
+        $this->refreshState($em);
         $this->locker->lock($em, $this->scheduledGroups($em));
+        if ($this->refreshState($em)) {
+            throw new RuntimeException('A sorted entity changed its group while the sort groups were being locked; retry the whole transaction.');
+        }
     }
 
     /**
-     * The entities were loaded before the locks were taken: re-read their old position and group
-     * from the database, and lock the groups that turn out to differ.
+     * @return bool whether a grouping value differs from the one known before this re-read
      */
-    private function refreshLockedState(ObjectManager $em): void
+    private function refreshState(EntityManagerInterface $em): bool
     {
-        if (!$em instanceof EntityManagerInterface || !$em->getConnection()->isTransactionActive()) {
-            return;
-        }
-
         $diff = $this->getDiffHelper($em);
         $class = SortConfiguration::class;
         $groupsMoved = false;
@@ -135,10 +137,8 @@ class SortSubscriber extends AbstractDoctrineListener
                 $groupsMoved = $diff->refresh($arg) || $groupsMoved;
             }
         }
-        if ($groupsMoved) {
-            // shortcut: groups discovered only now are locked after the first batch, so the global lock order is not kept for them
-            $this->locker->lock($em, $this->scheduledGroups($em));
-        }
+
+        return $groupsMoved;
     }
 
     /**
