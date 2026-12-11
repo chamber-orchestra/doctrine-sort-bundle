@@ -56,14 +56,20 @@ class SortConfiguration extends AbstractMetadataConfiguration implements EntityN
         return $this->getFirstMapping()['entityName'];
     }
 
+    public function isBulk(): bool
+    {
+        // metadata cached before the option existed has no key
+        return $this->getFirstMapping()['bulk'] ?? false;
+    }
+
     /**
-     * @return array{groupBy: list<string>, evictCollections: list<array{0: string, 1: string}>, evictRegions: list<string>, entityName: string, sort: true}
+     * @return array{groupBy: list<string>, evictCollections: list<array{0: string, 1: string}>, evictRegions: list<string>, entityName: string, sort: true, bulk?: bool}
      */
     private function getFirstMapping(): array
     {
         $this->assertMapped();
 
-        /** @var array{groupBy: list<string>, evictCollections: list<array{0: string, 1: string}>, evictRegions: list<string>, entityName: string, sort: true} */
+        /** @var array{groupBy: list<string>, evictCollections: list<array{0: string, 1: string}>, evictRegions: list<string>, entityName: string, sort: true, bulk?: bool} */
         return \current($this->mappings);
     }
 

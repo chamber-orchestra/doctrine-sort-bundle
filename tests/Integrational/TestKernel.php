@@ -63,6 +63,12 @@ final class TestKernel extends Kernel
         $container->extension('chamber_orchestra_doctrine_sort', []);
     }
 
+    public function getCacheDir(): string
+    {
+        // the database URL is compiled into the container: keep one cache per database
+        return $this->getProjectDir().'/var/cache/'.$this->environment.'_'.\md5((string) \getenv('SORT_TEST_DB_URL'));
+    }
+
     public function getProjectDir(): string
     {
         return \dirname(__DIR__, 2);

@@ -19,7 +19,13 @@ final readonly class Sort implements MappingAttribute
     public function __construct(
         public array $groupBy = [],
         public array $evictCollections = [],
-        public array $evictRegions = []
+        public array $evictRegions = [],
+        /**
+         * Opt in to shifting neighbour rows with bulk UPDATE statements instead of one entity UPDATE per row.
+         * Neighbours then skip preUpdate/postUpdate events, version increments and second-level cache updates;
+         * the bundle falls back to entity updates whenever it detects any of those, or no transaction is open.
+         */
+        public bool $bulk = false,
     ) {
         foreach ($groupBy as $field) {
             if (!\is_string($field)) {

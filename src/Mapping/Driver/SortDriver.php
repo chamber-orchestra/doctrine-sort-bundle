@@ -97,6 +97,7 @@ class SortDriver extends AbstractMappingDriver
             'evictCollections' => \array_merge($sortAttr->evictCollections, $collections),
             'evictRegions' => \array_merge($sortAttr->evictRegions, []),
             'entityName' => $declaringEntityName,
+            'bulk' => $sortAttr->bulk,
         ]);
 
         $extensionMetadata->addConfiguration($config);

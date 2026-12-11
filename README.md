@@ -129,6 +129,7 @@ class TodoItem implements SortInterface
         [ParentEntity::class, 'children'],
     ],
     evictRegions: ['my_query_region'], // Query cache regions to evict on change
+    bulk: false,                       // Opt in to bulk position shifts (see "Large groups")
 )]
 ```
 
@@ -137,6 +138,7 @@ class TodoItem implements SortInterface
 | `groupBy` | `array` | `[]` | Entity field names that define sort groups. Each unique combination of group values has its own sort sequence. Supports `Column`, `ManyToOne`, and `ManyToMany` fields. |
 | `evictCollections` | `array` | `[]` | List of `[FQCN, collectionField]` pairs. These Doctrine second-level cache collections are evicted when sort order changes. |
 | `evictRegions` | `array` | `[]` | Query cache region names to evict when sort order changes. |
+| `bulk` | `bool` | `false` | Shift neighbour rows with a few bulk `UPDATE` statements instead of one entity `UPDATE` per row. See "Large groups". |
 
 ## How It Works
 
@@ -148,6 +150,56 @@ class TodoItem implements SortInterface
 
 This means you never need to manually manage gaps, shift items, or renumber sequences — just set the desired position and flush. Multiple reorder operations within a single flush or across multiple flushes in an explicit transaction are fully supported.
 
+## Concurrency
+
+Positions are read in `onFlush`, before Doctrine opens its own transaction, so a plain `$em->flush()` cannot
+protect concurrent writers: two requests inserting into one group can both read the same `MAX` and get the same
+position, and two reorders can overwrite each other. This is the limitation of the plain path and it is unchanged.
+
+To make a change safe, open the transaction yourself and flush inside it:
+
+```php
+$em->wrapInTransaction(static function () use ($em, $item): void {
+    $item->setSortOrder(1);
+    $em->flush();
+});
+```
+
+On PostgreSQL the bundle then takes a transaction-level advisory lock per affected group (old and new group of every
+change, in one stable order across all processes, so transactions touching several groups do not deadlock) before it reads
+any position. The locks are released by your `COMMIT`/`ROLLBACK`, so reading, calculation, writing and commit are covered.
+Notes:
+
+- the transaction must run at `READ COMMITTED` (the PostgreSQL default); other levels throw, because the snapshot
+  would be taken before the lock is granted;
+- code that reads positions itself before the flush (for example to compute a target) is not covered by the lock;
+- entities loaded before the lock was taken keep their loaded state; refresh them if concurrent writers are expected;
+- other platforms (MySQL, SQLite, ...) are not locked by the bundle; use your own locking there;
+- set `lock_timeout` if you do not want writers to wait indefinitely.
+
+## Large groups
+
+Moving or inserting at the front of a group rewrites every following row. By default each row is one entity `UPDATE`
+(measured on PostgreSQL, a 5000-row group: 5000 `UPDATE` statements, about 0.65 s, 33 MB peak). With `bulk: true`
+the same change takes 10 `UPDATE ... CASE` statements, about 0.08 s and 16 MB peak (same machine, no 2nd-level cache).
+
+Bulk mode skips the entity update of the shifted neighbours, so it is used only when it is unobservable. It falls back to
+the default behaviour when any of these hold: no transaction is open (see above), the entity is versioned, has a
+second-level cache, uses inheritance, or any `preUpdate`/`postUpdate` lifecycle callback, entity listener or event
+listener exists. Entities you changed yourself, and new ones, always take the normal path. Neighbours already in the
+UnitOfWork get their new position without becoming dirty.
+
+Add a composite index on the group fields plus the sort field (for example `#[ORM\Index(columns: ['category', 'sort_order'])]`);
+the range reads filter by group and `BETWEEN` on the sort field. This was not verified with `EXPLAIN` here.
+
+## Upgrade notes
+
+- `Utils::hash()` encodes group conditions differently, so hashes differ from earlier versions. They are only used
+  in memory during a flush; nothing is persisted, there is nothing to migrate or invalidate.
+- `SortSubscriber` keeps its state per `EntityManager` instance and drops it at the start of every flush.
+- New optional attribute argument `bulk`; metadata cached by the previous version simply lacks it and means `false`.
+- No database migration is required.
+
 ## Compatibility
 
 | Bundle | PHP | Symfony | Doctrine ORM |
@@ -158,6 +210,12 @@ This means you never need to manually manage gaps, shift items, or renumber sequ
 
 ```bash
 composer test
+```
+
+Concurrency tests need PostgreSQL and are skipped on the default in-memory SQLite:
+
+```bash
+SORT_TEST_DB_URL='pgsql://user:pass@host:5432/sort_test' composer test
 ```
 
 ## License
