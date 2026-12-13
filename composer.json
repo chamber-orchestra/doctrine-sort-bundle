@@ -41,7 +41,6 @@
   "require-dev": {
     "phpunit/phpunit": "^13.3",
     "symfony/test-pack": "^1.2",
-    "phpbench/phpbench": "^1.7",
     "phpstan/phpstan": "^2.2",
     "phpstan/phpstan-doctrine": "^2.0.28",
     "friendsofphp/php-cs-fixer": "^3.95",
@@ -74,7 +73,7 @@
   },
   "scripts": {
     "test": "vendor/bin/phpunit",
-    "bench": "vendor/bin/phpbench run --report=aggregate",
+    "bench": "@php bin/phpbench run --report=aggregate",
     "analyse": "vendor/bin/phpstan analyse --memory-limit=512M",
     "cs-check": "vendor/bin/php-cs-fixer fix --dry-run --diff",
     "cs-fix": "vendor/bin/php-cs-fixer fix"
