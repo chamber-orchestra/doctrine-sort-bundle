@@ -44,7 +44,8 @@
     "phpstan/phpstan": "^2.2",
     "phpstan/phpstan-doctrine": "^2.0.28",
     "friendsofphp/php-cs-fixer": "^3.95",
-    "doctrine/orm-plugin-second-level-cache": "^1.0"
+    "doctrine/orm-plugin-second-level-cache": "^1.0",
+    "symfony/uid": "^8.2"
   },
   "autoload": {
     "psr-4": {

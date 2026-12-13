@@ -42,7 +42,11 @@ final class TestKernel extends Kernel
         $container->extension('doctrine', [
             'dbal' => [
                 'url' => \getenv('SORT_TEST_DB_URL') ?: 'sqlite:///:memory:',
-                'types' => ['typed_id' => \Tests\Fixtures\Type\TypedIdType::class],
+                'types' => [
+                    'typed_id' => \Tests\Fixtures\Type\TypedIdType::class,
+                    'ulid' => \Symfony\Bridge\Doctrine\Types\UlidType::class,
+                    'uuid' => \Symfony\Bridge\Doctrine\Types\UuidType::class,
+                ],
             ],
             'orm' => [
                 'second_level_cache' => [

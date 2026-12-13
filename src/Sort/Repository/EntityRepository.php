@@ -90,6 +90,29 @@ class EntityRepository
         return $this->em->createQueryBuilder()->from($entityName, $alias);
     }
 
+    /**
+     * Without an explicit DBAL type an object identifier (Symfony Ulid/Uuid) is bound as a plain string and
+     * never matches a binary/uuid column, so the identifier value is bound with the target id's own type.
+     *
+     * @return array{0: mixed, 1: string|null}
+     */
+    private function toBinding(string $field, mixed $value): array
+    {
+        $meta = $this->em->getClassMetadata($this->configuration->getEntityName());
+        if ($meta->hasField($field)) {
+            return [$value, $meta->getTypeOfField($field)];
+        }
+        if (\is_object($value) && $meta->isSingleValuedAssociation($field)) {
+            $target = $this->em->getClassMetadata($meta->getAssociationTargetClass($field));
+            $id = $this->em->getUnitOfWork()->getSingleIdentifierValue($value);
+            if (null !== $id && null !== $type = $target->getTypeOfField($target->getSingleIdentifierFieldName())) {
+                return [$id, $type];
+            }
+        }
+
+        return [$value, null];
+    }
+
     private function addGroupingCondition(QueryBuilder $qb, array $condition): void
     {
         $i = 0;
@@ -98,9 +121,10 @@ class EntityRepository
                 $qb->andWhere($qb->expr()->isNull(\sprintf('n.%s', $key)));
                 continue;
             }
+            [$value, $type] = $this->toBinding($key, $value);
             $qb
                 ->andWhere($qb->expr()->eq(\sprintf('n.%s', $key), ':'.($param = 'group_param'.(++$i))))
-                ->setParameter($param, $value);
+                ->setParameter($param, $value, $type);
         }
     }
 }
