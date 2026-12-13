@@ -13,6 +13,7 @@ namespace ChamberOrchestra\DoctrineSortBundle\Sort\Orm\Helper;
 
 use ChamberOrchestra\DoctrineSortBundle\Mapping\Configuration\SortConfiguration;
 use ChamberOrchestra\MetadataBundle\Helper\MetadataArgs;
+use Doctrine\DBAL\Types\Type;
 use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
@@ -70,7 +71,7 @@ class DiffHelper
             $value = $row['f'.$i];
             $values[$field] = $meta->hasField($field) || null === $value
                 ? $value
-                : $this->em->getReference($meta->getAssociationTargetClass($field), $value);
+                : $this->em->getReference($meta->getAssociationTargetClass($field), $this->toPhpIdentifier($meta, $field, $value));
         }
         $this->fresh[\spl_object_id($entity)] = $values;
         [$after] = $this->getGroupingFieldChangeSet($args);
@@ -86,6 +87,15 @@ class DiffHelper
         }
 
         return false;
+    }
+
+    /** IDENTITY() yields the raw database scalar; the reference needs the target identifier's PHP value (UUID, ULID, custom type). */
+    private function toPhpIdentifier(ClassMetadata $meta, string $field, mixed $raw): mixed
+    {
+        $target = $this->em->getClassMetadata($meta->getAssociationTargetClass($field));
+        $type = $target->getTypeOfField($target->getSingleIdentifierFieldName());
+
+        return null === $type ? $raw : Type::getType($type)->convertToPHPValue($raw, $this->em->getConnection()->getDatabasePlatform());
     }
 
     private function isSimpleAssociation(ClassMetadata $meta, string $field): bool

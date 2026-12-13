@@ -15,6 +15,7 @@ use Doctrine\DBAL\Configuration;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Logging\Middleware;
 use Doctrine\ORM\EntityManager;
+use Doctrine\ORM\Tools\SchemaTool;
 use Psr\Log\AbstractLogger;
 use Tests\Fixtures\Entity\CachedChildSortableEntity;
 use Tests\Fixtures\Entity\CachedParentEntity;
@@ -95,6 +96,9 @@ final class RefreshQueryCountTest extends IntegrationTestCase
         $dbal->setMiddlewares([new Middleware($logger)]);
         $logged = new EntityManager(DriverManager::getConnection($em->getConnection()->getParams(), $dbal), $em->getConfiguration(), $em->getEventManager());
         $this->logged = $logged;
+        // an in-memory SQLite database is private to its connection, so the logged one needs its own schema;
+        // on a shared database every table already exists and nothing is created
+        new SchemaTool($logged)->updateSchema($logged->getMetadataFactory()->getAllMetadata());
 
         return $logged;
     }

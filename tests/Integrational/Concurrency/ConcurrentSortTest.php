@@ -20,6 +20,9 @@ use Doctrine\ORM\EntityManager;
 use Tests\Fixtures\Entity\CachedChildSortableEntity;
 use Tests\Fixtures\Entity\CachedParentEntity;
 use Tests\Fixtures\Entity\SimpleSortableEntity;
+use Tests\Fixtures\Entity\TypedChildSortableEntity;
+use Tests\Fixtures\Entity\TypedParentEntity;
+use Tests\Fixtures\Type\TypedId;
 use Tests\Integrational\IntegrationTestCase;
 
 /**
@@ -169,6 +172,45 @@ final class ConcurrentSortTest extends IntegrationTestCase
             });
 
             self::assertSame(['1:1:1', '2:2:1', '3:1:2', '4:2:2'], $this->childRows());
+        } finally {
+            $em2->getConnection()->close();
+        }
+    }
+
+    public function testStaleTypedIdentifierAssociationGroupIsReadFromTheDatabase(): void
+    {
+        $em1 = $this->getEntityManager();
+        [$a, $b] = [new TypedParentEntity(new TypedId('A')), new TypedParentEntity(new TypedId('B'))];
+        $em1->persist($a);
+        $em1->persist($b);
+        foreach ([[1, $a], [2, $a], [3, $a], [4, $b]] as [$id, $parent]) {
+            $em1->persist(new TypedChildSortableEntity($id, $parent));
+        }
+        $em1->flush();
+        $em1->clear();
+
+        $em2 = new EntityManager(DriverManager::getConnection($em1->getConnection()->getParams()), $em1->getConfiguration(), $em1->getEventManager());
+        try {
+            $stale = $em2->find(TypedChildSortableEntity::class, 2);
+
+            $em1->wrapInTransaction(static function () use ($em1): void {
+                $em1->find(TypedChildSortableEntity::class, 2)->setParent($em1->find(TypedParentEntity::class, new TypedId('B')));
+                $em1->flush();
+            });
+
+            $em2->wrapInTransaction(static function () use ($em2, $stale): void {
+                $stale->setSortOrder(1);
+                $em2->flush();
+            });
+
+            $table = $em1->getClassMetadata(TypedChildSortableEntity::class)->getTableName();
+            self::assertSame(
+                ['1:A:1', '2:B:1', '3:A:2', '4:B:2'],
+                \array_map(
+                    static fn (array $r): string => \implode(':', $r),
+                    $em1->getConnection()->fetchAllNumeric(\sprintf('SELECT id, parent_id, sortOrder FROM %s ORDER BY id', $table))
+                )
+            );
         } finally {
             $em2->getConnection()->close();
         }
