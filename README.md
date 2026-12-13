@@ -213,6 +213,8 @@ the range reads filter by group and `BETWEEN` on the sort field. This was not ve
 composer test
 ```
 
+Benchmarks (`composer bench`) run PHPBench from a pinned, sha256-verified PHAR through `bin/phpbench`. PHPBench is not a Composer dependency (it needs the abandoned `doctrine/annotations`). The launcher looks for the PHAR in `tools/phpbench/` of the Chamber Orchestra monorepo, two levels above the bundle; in a standalone clone set `PHPBENCH_PHAR=/path/to/phpbench-1.7.1.phar` (PHPBench 1.7.1, sha256 `c2f1d383039733ffa0bed4b106189bc19efd52d43299d8f70792daa0719a48ab`).
+
 Concurrency tests need PostgreSQL and are skipped on the default in-memory SQLite:
 
 ```bash
