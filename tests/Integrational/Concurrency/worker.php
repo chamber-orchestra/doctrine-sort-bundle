@@ -29,6 +29,8 @@ try {
     $em->wrapInTransaction(static function () use ($em, $job): void {
         if ('insert' === $job['op']) {
             $em->persist(new SimpleSortableEntity($job['id'], $job['pos'] ?? 0));
+        } elseif ('title' === $job['op']) {
+            $em->find(SimpleSortableEntity::class, $job['id'])->setTitle('t');
         } elseif ('childMove' === $job['op']) {
             $em->find(CachedChildSortableEntity::class, $job['id'])->setSortOrder($job['pos']);
         } else {

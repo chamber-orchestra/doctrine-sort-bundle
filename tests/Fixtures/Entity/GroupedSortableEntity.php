@@ -22,6 +22,9 @@ class GroupedSortableEntity implements SortInterface
     #[ORM\Column(type: 'integer')]
     private int $id;
 
+    #[ORM\Column(type: 'string', length: 50, nullable: true)]
+    private ?string $title = null;
+
     #[ORM\Column(type: 'string', length: 50)]
     private string $category;
 
@@ -79,5 +82,10 @@ class GroupedSortableEntity implements SortInterface
     public function moveToEnd(): void
     {
         $this->sortOrder = 0;
+    }
+
+    public function setTitle(?string $title): void
+    {
+        $this->title = $title;
     }
 }

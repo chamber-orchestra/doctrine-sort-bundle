@@ -24,6 +24,9 @@ class SimpleSortableEntity implements SortInterface
     #[ORM\Column(type: 'integer')]
     private int $id;
 
+    #[ORM\Column(type: 'string', length: 50, nullable: true)]
+    private ?string $title = null;
+
     public function __construct(int $id, int $sortOrder = 0)
     {
         $this->id = $id;
@@ -38,5 +41,10 @@ class SimpleSortableEntity implements SortInterface
     public function setSortOrder(int $sortOrder): void
     {
         $this->sortOrder = $sortOrder;
+    }
+
+    public function setTitle(?string $title): void
+    {
+        $this->title = $title;
     }
 }

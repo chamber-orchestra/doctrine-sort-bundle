@@ -135,11 +135,19 @@ class SortSubscriber extends AbstractDoctrineListener
         $diff = $this->getDiffHelper($em);
         $class = SortConfiguration::class;
         $groupsMoved = false;
-        foreach ([$this->getScheduledEntityUpdates($em, $class), $this->getScheduledEntityDeletions($em, $class)] as $scheduled) {
+        // [scheduled changes, whether an update that touches neither the sort nor a grouping field is skipped:
+        // the collector and the locker ignore it too, so its position is never used]
+        foreach ([
+            [$this->getScheduledEntityUpdates($em, $class), true],
+            [$this->getScheduledEntityDeletions($em, $class), false],
+        ] as [$scheduled, $skipUnchanged]) {
             foreach ($scheduled as $arg) {
                 /** @var SortConfiguration $config */
                 $config = $arg->configuration;
                 if ($peek && [] === $config->getGroupingFields()) {
+                    continue;
+                }
+                if ($skipUnchanged && !$diff->hasChangedFields($arg)) {
                     continue;
                 }
                 $groupsMoved = $diff->refresh($arg) || $groupsMoved;

@@ -100,6 +100,26 @@ final class ConcurrentSortTest extends IntegrationTestCase
         self::assertSame([5, 2, 3, 4, 1], $this->idsByPosition());
     }
 
+    public function testUpdateOfNonSortableFieldDoesNotWaitForTheGroupLock(): void
+    {
+        $em = $this->getEntityManager();
+        foreach ([1, 2, 3, 4] as $id) {
+            $em->persist(new SimpleSortableEntity($id));
+        }
+        $em->flush();
+
+        $em->getConnection()->beginTransaction();
+        $em->find(SimpleSortableEntity::class, 2)->setSortOrder(1);
+        $em->flush();
+
+        // the group lock is held here; a title-only update of a row that is not shifted must not queue behind it
+        $this->startWorker(['op' => 'title', 'id' => 4]);
+        $this->finishWorker();
+
+        $em->getConnection()->commit();
+        self::assertSame([2, 1, 3, 4], $this->idsByPosition());
+    }
+
     public function testGroupKeyedByUnmanagedObjectIsRefused(): void
     {
         $em = $this->getEntityManager();

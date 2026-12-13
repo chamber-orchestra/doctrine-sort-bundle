@@ -15,6 +15,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PreUpdateEventArgs;
 use Doctrine\ORM\Events;
 use Tests\Fixtures\Entity\BulkSortableEntity;
+use Tests\Fixtures\Entity\GroupedSortableEntity;
 
 final class BulkShiftIntegrationTest extends IntegrationTestCase
 {
@@ -50,6 +51,36 @@ final class BulkShiftIntegrationTest extends IntegrationTestCase
 
         self::assertLessThan(10, $this->updateCount());
         $this->assertOrder($em, [self::SIZE, ...\range(2, self::SIZE - 1)]);
+    }
+
+    public function testBulkReorderNeedsFarFewerUpdatesThanTheDefaultMode(): void
+    {
+        $em = $this->getEntityManager();
+        for ($i = 1; $i <= self::SIZE; ++$i) {
+            $em->persist(new GroupedSortableEntity($i, 'a'));
+        }
+        $em->flush();
+        $em->clear();
+        $this->resetQueryLog();
+
+        $em->wrapInTransaction(static function () use ($em): void {
+            $em->find(GroupedSortableEntity::class, self::SIZE)->setSortOrder(1);
+            $em->flush();
+        });
+
+        // default mode: one UPDATE per row whose position changes (the moved row and all it displaced)
+        self::assertSame(self::SIZE, $this->updateCount());
+
+        $em = $this->seed();
+        $em->clear();
+        $this->resetQueryLog();
+        $em->wrapInTransaction(static function () use ($em): void {
+            $em->find(BulkSortableEntity::class, self::SIZE)->setSortOrder(1);
+            $em->flush();
+        });
+
+        // bulk mode: the moved row plus a constant number of set-based shifts, whatever the group size
+        self::assertSame(2, $this->updateCount());
     }
 
     public function testLoadedCleanEntitiesAreSynchronisedWithoutDirtyState(): void

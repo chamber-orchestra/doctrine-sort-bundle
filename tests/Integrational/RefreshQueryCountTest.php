@@ -16,9 +16,11 @@ use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Logging\Middleware;
 use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\Tools\SchemaTool;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\AbstractLogger;
 use Tests\Fixtures\Entity\CachedChildSortableEntity;
 use Tests\Fixtures\Entity\CachedParentEntity;
+use Tests\Fixtures\Entity\GroupedSortableEntity;
 use Tests\Fixtures\Entity\SimpleSortableEntity;
 
 /**
@@ -72,6 +74,89 @@ final class RefreshQueryCountTest extends IntegrationTestCase
     }
 
     /**
+     * @return \Generator<string, array{int}>
+     */
+    public static function updateCounts(): \Generator
+    {
+        yield '1 update' => [1];
+        yield '100 updates' => [100];
+        yield '1000 updates' => [1000];
+    }
+
+    #[DataProvider('updateCounts')]
+    public function testUpdateOfNonSortableFieldReadsNoPositions(int $count): void
+    {
+        $em = $this->entityManagerWithQueryLog($queries);
+        for ($id = 1; $id <= $count; ++$id) {
+            $em->persist(new SimpleSortableEntity($id));
+            $em->persist(new GroupedSortableEntity($id, 'a'));
+        }
+        $em->flush();
+
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em): void {
+            foreach ($em->getRepository(SimpleSortableEntity::class)->findAll() as $entity) {
+                $entity->setTitle('t');
+            }
+            foreach ($em->getRepository(GroupedSortableEntity::class)->findAll() as $entity) {
+                $entity->setTitle('t');
+            }
+            $em->flush();
+        });
+        self::assertSame(0, $this->rereads($queries, 'SimpleSortableEntity'));
+        self::assertSame(0, $this->rereads($queries, 'GroupedSortableEntity'));
+        self::assertSame(2 * $count, $this->matching($queries, '/^UPDATE /'));
+    }
+
+    public function testTitleChangeDoesNotHinderReorderOfAnotherRecord(): void
+    {
+        $em = $this->entityManagerWithQueryLog($queries);
+        foreach ([1, 2, 3] as $id) {
+            $em->persist(new SimpleSortableEntity($id));
+        }
+        $em->flush();
+        $titled = $em->find(SimpleSortableEntity::class, 1);
+        $moved = $em->find(SimpleSortableEntity::class, 3);
+
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em, $titled, $moved): void {
+            $titled->setTitle('t');
+            $moved->setSortOrder(1);
+            $em->flush();
+        });
+        // only the reordered record is re-read
+        self::assertSame(1, $this->rereads($queries, 'SimpleSortableEntity'));
+        $em->clear();
+        $order = \array_map(static fn (SimpleSortableEntity $e): int => $e->getId(), $em->getRepository(SimpleSortableEntity::class)->findBy([], ['sortOrder' => 'ASC']));
+        self::assertSame([3, 1, 2], $order);
+    }
+
+    public function testGroupedReorderAndGroupChangeKeepBothReads(): void
+    {
+        $em = $this->entityManagerWithQueryLog($queries);
+        foreach ([1, 2, 3] as $id) {
+            $em->persist(new GroupedSortableEntity($id, 'a'));
+        }
+        $em->persist(new GroupedSortableEntity(4, 'b'));
+        $em->flush();
+        $reordered = $em->find(GroupedSortableEntity::class, 3);
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em, $reordered): void {
+            $reordered->setSortOrder(1);
+            $em->flush();
+        });
+        self::assertSame(2, $this->rereads($queries, 'GroupedSortableEntity'));
+
+        $moved = $em->find(GroupedSortableEntity::class, 1);
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em, $moved): void {
+            $moved->setCategory('b');
+            $em->flush();
+        });
+        self::assertSame(2, $this->rereads($queries, 'GroupedSortableEntity'));
+    }
+
+    /**
      * @param list<string>|null $queries
      */
     private function entityManagerWithQueryLog(?array &$queries): EntityManager
@@ -101,6 +186,14 @@ final class RefreshQueryCountTest extends IntegrationTestCase
         new SchemaTool($logged)->updateSchema($logged->getMetadataFactory()->getAllMetadata());
 
         return $logged;
+    }
+
+    /**
+     * @param list<string> $queries
+     */
+    private function matching(array $queries, string $pattern): int
+    {
+        return \count(\array_filter($queries, static fn (string $sql): bool => 1 === \preg_match($pattern, $sql)));
     }
 
     /**
