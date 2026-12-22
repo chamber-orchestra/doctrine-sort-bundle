@@ -754,6 +754,30 @@ final class SortSubscriberIntegrationTest extends IntegrationTestCase
         self::assertSame(3, $em->find(GroupedSortableEntity::class, 3)->getSortOrder());
     }
 
+    public function testDisjointMovesRetainEachRangeBaseAcrossGroupsInOneFlush(): void
+    {
+        $em = $this->getEntityManager();
+        foreach (['a', 'b', 'c'] as $index => $category) {
+            for ($position = 1; $position <= 8; ++$position) {
+                $em->persist(new GroupedSortableEntity(10 * $index + $position, $category, $position));
+            }
+        }
+        $em->flush();
+
+        foreach ([0, 10, 20] as $offset) {
+            $em->find(GroupedSortableEntity::class, $offset + 3)->setSortOrder(1);
+            $em->find(GroupedSortableEntity::class, $offset + 6)->setSortOrder(8);
+        }
+        $em->flush();
+        $em->clear();
+
+        foreach (['a', 'b', 'c'] as $index => $category) {
+            $group = $em->getRepository(GroupedSortableEntity::class)->findBy(['category' => $category], ['sortOrder' => 'ASC']);
+            self::assertSame([3, 1, 2, 4, 5, 7, 8, 6], \array_map(static fn (GroupedSortableEntity $row): int => $row->getId() - 10 * $index, $group));
+            self::assertSame(\range(1, 8), \array_map(static fn (GroupedSortableEntity $row): int => $row->getSortOrder(), $group));
+        }
+    }
+
     public function testGroupedAppendToEmptyGroup(): void
     {
         $em = $this->getEntityManager();

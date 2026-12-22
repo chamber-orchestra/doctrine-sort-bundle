@@ -145,7 +145,7 @@ class TodoItem implements SortInterface
 1. The bundle listens to Doctrine's `onFlush` event
 2. For each entity with a `#[Sort]` attribute that was inserted, updated, or deleted, it collects the changes
 3. Overlapping changes within the same group are merged into ranges to minimize database queries
-4. Affected entities are fetched, reordered in memory, and sort values are reassigned sequentially
+4. Affected entities are fetched and reordered in memory. Each range appends its positions to a shared result sequence, preserving its own starting offset and avoiding a copy of earlier groups.
 5. Doctrine's `recomputeSingleEntityChangeSet()` ensures the corrected values are persisted in the same flush
 
 This means you never need to manually manage gaps, shift items, or renumber sequences — just set the desired position and flush. Multiple reorder operations within a single flush or across multiple flushes in an explicit transaction are fully supported.

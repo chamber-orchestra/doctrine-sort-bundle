@@ -52,6 +52,37 @@ class GroupedBench extends SortBenchmark
         $em->flush();
     }
 
+    public function provideGroups(): \Generator
+    {
+        foreach ([1, 5, 50, 100] as $groups) {
+            yield $groups.' x 20' => ['groups' => $groups];
+        }
+    }
+
+    public function setUpGroupedMoves(array $params): void
+    {
+        $this->setUp();
+        $em = $this->getEntityManager();
+
+        for ($group = 0; $group < $params['groups']; ++$group) {
+            for ($position = 1; $position <= 20; ++$position) {
+                $em->persist(new GroupedSortableEntity(20 * $group + $position, (string) $group, $position));
+            }
+        }
+        $em->flush();
+
+        for ($group = 0; $group < $params['groups']; ++$group) {
+            $em->find(GroupedSortableEntity::class, 20 * ($group + 1))->setSortOrder(1);
+        }
+    }
+
+    #[Bench\BeforeMethods('setUpGroupedMoves')]
+    #[Bench\ParamProviders('provideGroups')]
+    public function benchGroupedReorder(array $params): void
+    {
+        $this->getEntityManager()->flush();
+    }
+
     public function setUpWithGroupedData(array $params): void
     {
         $this->setUp();

@@ -34,8 +34,7 @@ readonly class Sorter
         foreach ($set as $update) {
             foreach ($update->getRanges() as $range) {
                 $vector = $er->getCollection($update->getCondition(), $range->getMin(), $range->getMax());
-                /** @var Seq<Pair> $result */
-                $result = $result->merge($this->applyChanges($vector, $range));
+                $this->appendChanges($result, $vector, $range);
             }
         }
 
@@ -43,11 +42,10 @@ readonly class Sorter
     }
 
     /**
+     * @param Seq<Pair> $result
      * @param Seq<Pair> $vector
-     *
-     * @return Seq<Pair>
      */
-    private function applyChanges(Seq $vector, Range $range): Seq
+    private function appendChanges(Seq $result, Seq $vector, Range $range): void
     {
         $deleteIds = [];
         foreach ($range->getDeletions() as $deletion) {
@@ -62,14 +60,10 @@ readonly class Sorter
             $vector->insert($idx, $insertion);
         }
 
-        /** @var Seq<Pair> $result */
-        $result = new Seq();
         /** @var int $order */
         /** @var Pair $value */
         foreach ($vector as $order => $value) {
             $result[] = new Pair($value->id, $order + $base);
         }
-
-        return $result;
     }
 }
