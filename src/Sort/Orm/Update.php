@@ -51,26 +51,20 @@ class Update
         \usort($deletions, $sort);
 
         $ranges = [];
+        $last = null;
         $count = \max(\count($deletions), \count($insertions));
         for ($i = 0; $i < $count; ++$i) {
             $ins = $insertions[$i] ?? null;
             $del = $deletions[$i] ?? null;
-            $range = $this->getMatchedRange($ranges, $ins, $del);
-            if (null !== $range) {
-                $range->add($ins, $del);
+            // Both inputs are sorted, so the next minimum cannot move left.
+            // Only the last range can still overlap or touch this pair.
+            if (null !== $last && $last->contains($ins, $del)) {
+                $last->add($ins, $del);
                 continue;
             }
-            $ranges[] = new Range($ins, $del);
+            $ranges[] = $last = new Range($ins, $del);
         }
 
         return $ranges;
-    }
-
-    /**
-     * @param Range[] $ranges
-     */
-    private function getMatchedRange(array $ranges, ?Pair $insertion, ?Pair $deletion): ?Range
-    {
-        return \array_find($ranges, static fn (Range $range) => $range->contains($insertion, $deletion));
     }
 }

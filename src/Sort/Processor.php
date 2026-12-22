@@ -158,11 +158,24 @@ readonly class Processor
      */
     private function loadEntities(EntityManagerInterface $em, ClassMetadata $meta, string $idField, string $sortField, Seq $vector): array
     {
-        /** @var list<int|string> $ids */
+        $uow = $em->getUnitOfWork();
+        $hasInserts = $uow->hasPendingInsertions();
+        /** @var array<int|string, object> $map */
+        $map = [];
         $ids = [];
         /** @var Pair $pair */
         foreach ($vector as $pair) {
+            // Only new rows have no position in the database. Existing managed
+            // rows still need a fresh read after acquiring the group lock.
+            if ($hasInserts && false !== ($entity = $uow->tryGetById($pair->id, $meta->rootEntityName))
+                && $entity instanceof $meta->name && $uow->isScheduledForInsert($entity)) {
+                $map[$pair->id] = $entity;
+                continue;
+            }
             $ids[] = $pair->id;
+        }
+        if ([] === $ids) {
+            return $map;
         }
 
         // Batch-load existing entities from database (1 query instead of N)
@@ -170,9 +183,6 @@ readonly class Processor
         /** @var list<array{0: object, fresh: mixed}> $result */
         $result = $em->createQuery($dql)->setParameter('ids', $ids)->getResult();
 
-        $uow = $em->getUnitOfWork();
-        /** @var array<int|string, object> $map */
-        $map = [];
         foreach ($result as ['0' => $entity, 'fresh' => $fresh]) {
             // a managed instance loaded before the group lock keeps its stale position, and an update that
             // equals the stale value would be skipped: bring unscheduled instances in step with the row

@@ -45,9 +45,9 @@ composer install
 
 **Collector** (`src/Sort/Collector.php`): Readonly class that analyzes entity changes. For insertions: extracts sort order and grouping condition via `DiffHelper`, fixes out-of-range orders. For updates: checks if sort or grouping fields changed via `DiffHelper.hasChangedFields()`, then treats updates as a deletion at old position + insertion at new position. For deletions: records removal at old position. The `fixOrder()` method clamps sort positions to `[1, maxOrder+1]`, treating `0` or `null` as "append to end".
 
-**Sorter** (`src/Sort/Sorter.php`): Readonly class. For each `Update` in a `ChangeSet`, fetches affected entity ranges from the database as `Ds\Vector<Pair>`, removes deletions by index lookup, inserts new entries at calculated positions, then reassigns sequential sort orders starting from the range minimum.
+**Sorter** (`src/Sort/Sorter.php`): Readonly class. For each `Update` in a `ChangeSet`, fetches affected entity ranges from the database as `Ds\Seq<Pair>`, removes deletions by index lookup, inserts new entries at calculated positions, then reassigns sequential sort orders starting from the range minimum.
 
-**Processor** (`src/Sort/Processor.php`): Readonly class. Takes the `Vector<Pair>` result from `Sorter`, finds each entity by ID via EntityManager, loads proxies if uninitialized, sets the sort field value via ClassMetadata, and calls `recomputeSingleEntityChangeSet()` to ensure Doctrine flushes the update.
+**Processor** in `src/Sort/Processor.php` reuses managed entities scheduled for insertion and batch-loads fresh positions for existing entities. Keep the read after locking for existing rows, including managed ones. The entity path recomputes each change set.
 
 **DiffHelper** (`src/Sort/Orm/Helper/DiffHelper.php`): Extracts changes from Doctrine's UnitOfWork. In an explicit transaction, `refreshAll()` batches integer identifiers per mapped class in groups of up to 256. Keep pre-lock discovery separate from the under-lock re-read, match rows by identifier and preserve the single-row path for other identifier types. `getSortFieldChangeSet()` returns `[old, new]` sort values. `getGroupingFieldChangeSet()` returns `[oldCondition, newCondition]` arrays. `hasChangedFields()` checks if sort field or any grouping field was modified.
 
@@ -59,7 +59,7 @@ composer install
 
 **ChangeSet** (`src/Sort/Orm/ChangeSet.php`): Iterable `Ds\Map` keyed by condition hash (via `Utils::hash()`), containing `Update` instances. Holds the `ClassMetadata` and `SortConfiguration` for an entity class. Extracts entity IDs from metadata when recording insertions/deletions.
 
-**Update** (`src/Sort/Orm/Update.php`): Holds insertions and deletions (as `Pair` arrays) for a specific grouping condition. `getRanges()` merges overlapping or adjacent insertions/deletions into `Range` objects to minimize database queries.
+**Update** sorts insertions and deletions independently before pairing them. Each new interval starts at or after the previous minimum, so only the last merged range can touch the new pair. Cover disjoint moves and an unpaired tail in tests.
 
 **Range** (`src/Sort/Orm/Range.php`): Represents a contiguous block of sort positions affected by changes. Tracks min/max boundaries and merges adjacent ranges (gap of 1). Returns deletions sorted descending by order (for safe removal) and insertions sorted ascending.
 
@@ -95,7 +95,7 @@ When writing tests, follow existing patterns: unit tests under `tests/Unit/` mir
 - PHP 8.5+ with strict types (`declare(strict_types=1);`)
 - PSR-4 autoloading: `ChamberOrchestra\DoctrineSortBundle\` → `src/`
 - Readonly classes for immutable value objects and stateless services
-- `Ds\Vector` and `Ds\Map` from php-ds for collection operations
+- `Ds\Seq` and `Ds\Map` from php-ds for collection operations
 - Follow existing code formatting (PSR-12 conventions)
 
 ## Dependencies

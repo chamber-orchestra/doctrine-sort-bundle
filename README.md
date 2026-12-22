@@ -181,6 +181,8 @@ Notes:
 
 ## Large groups
 
+When you append new entities with assigned IDs, the processor reuses scheduled insertions from the UnitOfWork. Existing rows still get a fresh position read. After sorting changes, the bundle checks each interval against the last merged interval, so merging takes one pass even for many separate moves.
+
 Moving or inserting at the front of a group rewrites every following row. By default each row is one entity `UPDATE`
 (measured on PostgreSQL, a 5000-row group: 5000 `UPDATE` statements, about 0.65 s, 33 MB peak). With `bulk: true`
 the same change takes 10 `UPDATE ... CASE` statements, about 0.08 s and 16 MB peak (same machine, no 2nd-level cache).

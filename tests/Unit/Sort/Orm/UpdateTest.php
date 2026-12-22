@@ -17,6 +17,24 @@ use PHPUnit\Framework\TestCase;
 
 final class UpdateTest extends TestCase
 {
+    public function testSeparatedMovesMergeOnlyAdjacentRangesIncludingUnpairedTail(): void
+    {
+        $update = new Update();
+        foreach ([100, 4, 50, 3, 90] as $pos) {
+            $update->addInsertion(new Pair($pos, $pos));
+        }
+        foreach ([91, 2, 51, 5] as $pos) {
+            $update->addDeletion(new Pair($pos, $pos));
+        }
+        $ranges = $update->getRanges();
+        self::assertSame(
+            [[2, 5], [50, 51], [90, 91], [100, 2147483647]],
+            \array_map(static fn ($range) => [$range->getMin(), $range->getMax()], $ranges)
+        );
+        self::assertSame([3, 4], \array_column($ranges[0]->getInsertions(), 'order'));
+        self::assertSame([5, 2], \array_column($ranges[0]->getDeletions(), 'order'));
+    }
+
     public function testGetRangesBuildsSingleRange(): void
     {
         $update = new Update(['category' => 'a']);
