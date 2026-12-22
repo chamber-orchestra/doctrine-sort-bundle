@@ -21,6 +21,7 @@ use ChamberOrchestra\DoctrineSortBundle\Sort\Processor;
 use ChamberOrchestra\DoctrineSortBundle\Sort\RepositoryFactory;
 use ChamberOrchestra\DoctrineSortBundle\Sort\Sorter;
 use ChamberOrchestra\MetadataBundle\EventSubscriber\AbstractDoctrineListener;
+use ChamberOrchestra\MetadataBundle\Helper\MetadataArgs;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\OnFlushEventArgs;
@@ -117,9 +118,10 @@ class SortSubscriber extends AbstractDoctrineListener
             return;
         }
 
-        $this->refreshState($em, true);
+        $diff = $this->getDiffHelper($em);
+        $diff->refreshAll($this->scheduledRefreshes($em, true));
         $this->locker->lock($em, $this->scheduledGroups($em));
-        if ($this->refreshState($em, false)) {
+        if ($diff->refreshAll($this->scheduledRefreshes($em, false))) {
             throw new RuntimeException('A sorted entity changed its group while the sort groups were being locked; retry the whole transaction.');
         }
     }
@@ -128,13 +130,12 @@ class SortSubscriber extends AbstractDoctrineListener
      * @param bool $peek the read before the lock, which only serves to discover the groups to lock: an entity
      *                   without grouping fields has a single group whatever the row holds, so it is read once, under the lock
      *
-     * @return bool whether a grouping value differs from the one known before this re-read
+     * @return \Generator<MetadataArgs>
      */
-    private function refreshState(EntityManagerInterface $em, bool $peek): bool
+    private function scheduledRefreshes(EntityManagerInterface $em, bool $peek): \Generator
     {
         $diff = $this->getDiffHelper($em);
         $class = SortConfiguration::class;
-        $groupsMoved = false;
         // [scheduled changes, whether an update that touches neither the sort nor a grouping field is skipped:
         // the collector and the locker ignore it too, so its position is never used]
         foreach ([
@@ -150,11 +151,9 @@ class SortSubscriber extends AbstractDoctrineListener
                 if ($skipUnchanged && !$diff->hasChangedFields($arg)) {
                     continue;
                 }
-                $groupsMoved = $diff->refresh($arg) || $groupsMoved;
+                yield $arg;
             }
         }
-
-        return $groupsMoved;
     }
 
     /**

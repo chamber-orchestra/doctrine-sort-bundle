@@ -24,12 +24,37 @@ use PHPUnit\Framework\TestCase;
 class DiffHelperEntity
 {
     public int $id = 1;
+    public ?int $tenant = null;
     public int $sortOrder = 1;
     public string $group = 'a';
 }
 
 final class DiffHelperTest extends TestCase
 {
+    public function testIncompleteCompositeIdsNeverUsePartialRefreshPredicates(): void
+    {
+        $metadata = new ClassMetadata(DiffHelperEntity::class);
+        $metadata->initializeReflection(new RuntimeReflectionService());
+        foreach (['id', 'tenant'] as $field) {
+            $metadata->mapField(['fieldName' => $field, 'type' => 'integer', 'id' => true]);
+        }
+        $metadata->wakeupReflection(new RuntimeReflectionService());
+        $config = new SortConfiguration();
+        $config->mapField('sortOrder', ['entityName' => DiffHelperEntity::class, 'groupBy' => []]);
+        $em = $this->createMock(EntityManagerInterface::class);
+        $em->method('getClassMetadata')->willReturn($metadata);
+        $em->expects(self::never())->method('createQuery');
+        $extension = $this->createStub(ExtensionMetadataInterface::class);
+        $one = new DiffHelperEntity();
+        $two = new DiffHelperEntity();
+        $two->id = 2;
+        $args = [new MetadataArgs($em, $extension, $config, $one), new MetadataArgs($em, $extension, $config, $two)];
+        $helper = new DiffHelper($em);
+
+        self::assertFalse($helper->refreshAll($args));
+        self::assertFalse($helper->refresh($args[0]));
+    }
+
     public function testChangeSetExtraction(): void
     {
         $metadata = new ClassMetadata(DiffHelperEntity::class);

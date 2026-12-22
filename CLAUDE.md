@@ -49,7 +49,7 @@ composer install
 
 **Processor** (`src/Sort/Processor.php`): Readonly class. Takes the `Vector<Pair>` result from `Sorter`, finds each entity by ID via EntityManager, loads proxies if uninitialized, sets the sort field value via ClassMetadata, and calls `recomputeSingleEntityChangeSet()` to ensure Doctrine flushes the update.
 
-**DiffHelper** (`src/Sort/Orm/Helper/DiffHelper.php`): Readonly class. Extracts field changes from Doctrine's UnitOfWork. `getSortFieldChangeSet()` returns `[old, new]` sort values. `getGroupingFieldChangeSet()` returns `[oldCondition, newCondition]` arrays. `hasChangedFields()` checks if sort field or any grouping field was modified.
+**DiffHelper** (`src/Sort/Orm/Helper/DiffHelper.php`): Extracts changes from Doctrine's UnitOfWork. In an explicit transaction, `refreshAll()` batches integer identifiers per mapped class in groups of up to 256. Keep pre-lock discovery separate from the under-lock re-read, match rows by identifier and preserve the single-row path for other identifier types. `getSortFieldChangeSet()` returns `[old, new]` sort values. `getGroupingFieldChangeSet()` returns `[oldCondition, newCondition]` arrays. `hasChangedFields()` checks if sort field or any grouping field was modified.
 
 ### ORM Value Objects
 

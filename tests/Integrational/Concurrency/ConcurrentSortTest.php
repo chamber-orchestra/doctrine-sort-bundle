@@ -17,6 +17,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\ORM\EntityManager;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Fixtures\Entity\CachedChildSortableEntity;
 use Tests\Fixtures\Entity\CachedParentEntity;
 use Tests\Fixtures\Entity\SimpleSortableEntity;
@@ -236,7 +237,9 @@ final class ConcurrentSortTest extends IntegrationTestCase
         }
     }
 
-    public function testFlushIsRefusedAndRolledBackWhenTheGroupMovesWhileWaitingForTheLock(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testFlushIsRefusedAndRolledBackWhenTheGroupMovesWhileWaitingForTheLock(bool $batch): void
     {
         $em = $this->getEntityManager();
         [$a, $b] = [new CachedParentEntity(1), new CachedParentEntity(2)];
@@ -253,7 +256,7 @@ final class ConcurrentSortTest extends IntegrationTestCase
         $em->flush();
 
         // the worker still sees child 1 in A, locks A and blocks
-        $this->startWorker(['op' => 'childMove', 'id' => 1, 'pos' => 2]);
+        $this->startWorker(['op' => 'childMove', 'id' => 1, 'pos' => 2, 'batch' => $batch]);
         $this->assertWorkerBlockedOnLock($em->getConnection());
         $em->getConnection()->commit();
 

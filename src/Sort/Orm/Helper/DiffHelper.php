@@ -13,7 +13,9 @@ namespace ChamberOrchestra\DoctrineSortBundle\Sort\Orm\Helper;
 
 use ChamberOrchestra\DoctrineSortBundle\Mapping\Configuration\SortConfiguration;
 use ChamberOrchestra\MetadataBundle\Helper\MetadataArgs;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Types\Type;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Mapping\ClassMetadata;
@@ -21,12 +23,73 @@ use Doctrine\ORM\Mapping\ToOneOwningSideMapping;
 
 class DiffHelper
 {
+    private const int REFRESH_BATCH_SIZE = 256;
+
     /** @var array<int, array<string, mixed>> object id => column values read from the database under the group lock */
     private array $fresh = [];
 
     public function __construct(
         private EntityManagerInterface $em,
     ) {
+    }
+
+    /**
+     * Keep a separate, bounded batch per entity class. Never share results across the lock boundary.
+     * Only plain integer keys have an unambiguous mapping between scalar rows and managed objects.
+     *
+     * @param iterable<MetadataArgs> $scheduled
+     */
+    public function refreshAll(iterable $scheduled): bool
+    {
+        $batches = [];
+        $moved = false;
+        foreach ($scheduled as $args) {
+            $meta = $args->getClassMetadata();
+            $ids = $meta->getIdentifierValues($args->entity);
+            if ($meta->isIdentifierComposite || 1 !== \count($ids)) {
+                continue;
+            }
+
+            $id = \reset($ids);
+            if (!\is_int($id) || !\in_array($meta->getTypeOfField(\array_key_first($ids)), [Types::INTEGER, Types::SMALLINT, Types::BIGINT], true)) {
+                $moved = $this->refresh($args) || $moved;
+                continue;
+            }
+
+            $class = $meta->getName();
+            $batches[$class][$id] = $args;
+            if (self::REFRESH_BATCH_SIZE === \count($batches[$class])) {
+                $moved = $this->refreshBatch($batches[$class]) || $moved;
+                unset($batches[$class]);
+            }
+        }
+        foreach ($batches as $batch) {
+            $moved = $this->refreshBatch($batch) || $moved;
+        }
+
+        return $moved;
+    }
+
+    /** @param non-empty-array<int, MetadataArgs> $batch */
+    private function refreshBatch(array $batch): bool
+    {
+        $first = \reset($batch);
+        if (1 === \count($batch)) {
+            return $this->refresh($first);
+        }
+
+        $meta = $first->getClassMetadata();
+        [$fields, $select] = $this->projection($first);
+        $id = $meta->getSingleIdentifierFieldName();
+        $dql = \sprintf('SELECT %s, e.%s AS rowId FROM %s e WHERE e.%s IN (:ids)', $select, $id, $meta->getName(), $id);
+        /** @var list<array{rowId: int}> $rows */
+        $rows = $this->em->createQuery($dql)->setParameter('ids', \array_keys($batch), ArrayParameterType::INTEGER)->getScalarResult();
+        $moved = false;
+        foreach ($rows as $row) {
+            $moved = $this->applyRefresh($batch[$row['rowId']], $fields, $row) || $moved;
+        }
+
+        return $moved;
     }
 
     /**
@@ -39,15 +102,26 @@ class DiffHelper
      */
     public function refresh(MetadataArgs $args): bool
     {
-        /** @var SortConfiguration $config */
-        $config = $args->configuration;
         $meta = $args->getClassMetadata();
-        $entity = $args->entity;
-        $ids = $meta->getIdentifierValues($entity);
-        if (1 !== \count($ids)) {
+        $ids = $meta->getIdentifierValues($args->entity);
+        if ($meta->isIdentifierComposite || 1 !== \count($ids)) {
             return false;
         }
 
+        [$fields, $select] = $this->projection($args);
+        $dql = \sprintf('SELECT %s FROM %s e WHERE e.%s = :id', $select, $meta->getName(), \array_key_first($ids));
+        /** @var array<string, mixed>|null $row */
+        $row = $this->em->createQuery($dql)->setParameter('id', \reset($ids))->getOneOrNullResult(AbstractQuery::HYDRATE_SCALAR);
+
+        return null !== $row && $this->applyRefresh($args, $fields, $row);
+    }
+
+    /** @return array{list<string>, string} */
+    private function projection(MetadataArgs $args): array
+    {
+        /** @var SortConfiguration $config */
+        $config = $args->configuration;
+        $meta = $args->getClassMetadata();
         $fields = [$config->getSortField()];
         foreach ($config->getGroupingFields() as $field) {
             if ($meta->hasField($field) || $this->isSimpleAssociation($meta, $field)) {
@@ -58,13 +132,18 @@ class DiffHelper
         foreach ($fields as $i => $field) {
             $select[] = $meta->hasField($field) ? \sprintf('e.%s AS f%d', $field, $i) : \sprintf('IDENTITY(e.%s) AS f%d', $field, $i);
         }
-        $dql = \sprintf('SELECT %s FROM %s e WHERE e.%s = :id', \implode(', ', $select), $meta->getName(), \array_key_first($ids));
-        /** @var array<string, mixed>|null $row */
-        $row = $this->em->createQuery($dql)->setParameter('id', \reset($ids))->getOneOrNullResult(AbstractQuery::HYDRATE_SCALAR);
-        if (null === $row) {
-            return false;
-        }
 
+        return [$fields, \implode(', ', $select)];
+    }
+
+    /**
+     * @param list<string>         $fields
+     * @param array<string, mixed> $row
+     */
+    private function applyRefresh(MetadataArgs $args, array $fields, array $row): bool
+    {
+        $meta = $args->getClassMetadata();
+        $entity = $args->entity;
         [$before] = $this->getGroupingFieldChangeSet($args);
         $values = [];
         foreach ($fields as $i => $field) {

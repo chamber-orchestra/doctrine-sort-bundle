@@ -108,6 +108,47 @@ final class RefreshQueryCountTest extends IntegrationTestCase
         self::assertSame(2 * $count, $this->matching($queries, '/^UPDATE /'));
     }
 
+    public function testGroupedReorderRefreshesWholeBatchOnBothSidesOfLock(): void
+    {
+        $em = $this->entityManagerWithQueryLog($queries);
+        $entities = [];
+        foreach (\range(20, 1) as $id) {
+            $em->persist($entities[$id] = new GroupedSortableEntity($id, 'a'));
+        }
+        $em->flush();
+
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($entities): void {
+            foreach ($entities as $id => $entity) {
+                $entity->setSortOrder($id);
+            }
+        });
+        self::assertSame(2, $this->rereads($queries, 'GroupedSortableEntity'));
+        $em->clear();
+        $ordered = $em->getRepository(GroupedSortableEntity::class)->findBy([], ['sortOrder' => 'ASC']);
+        self::assertSame(\range(1, 20), \array_map(static fn (GroupedSortableEntity $e): int => $e->getId(), $ordered));
+    }
+
+    public function testUngroupedDeletionsRefreshInBoundedBatches(): void
+    {
+        $em = $this->entityManagerWithQueryLog($queries);
+        $entities = [];
+        foreach (\range(1, 258) as $id) {
+            $em->persist($entities[$id] = new SimpleSortableEntity($id));
+        }
+        $em->flush();
+
+        $queries = [];
+        $em->wrapInTransaction(static function () use ($em, $entities): void {
+            foreach (\range(1, 257) as $id) {
+                $em->remove($entities[$id]);
+            }
+        });
+        self::assertSame(2, $this->rereads($queries, 'SimpleSortableEntity'));
+        $em->clear();
+        self::assertSame(1, $em->find(SimpleSortableEntity::class, 258)->getSortOrder());
+    }
+
     public function testTitleChangeDoesNotHinderReorderOfAnotherRecord(): void
     {
         $em = $this->entityManagerWithQueryLog($queries);
@@ -202,7 +243,7 @@ final class RefreshQueryCountTest extends IntegrationTestCase
     private function rereads(array $queries, string $table): int
     {
         // the re-read selects the sort column by primary key from the entity table; nothing else does
-        return \count(\array_filter($queries, static fn (string $sql): bool => 1 === \preg_match('/^SELECT \w+\.sortOrder AS \w+(, [^F]+)? FROM '.$table.' \w+ WHERE \w+\.id = \?$/', $sql)));
+        return \count(\array_filter($queries, static fn (string $sql): bool => 1 === \preg_match('/^SELECT \w+\.sortOrder AS \w+(, [^F]+)? FROM '.$table.' \w+ WHERE \w+\.id (?:= \?|IN \([?, ]+\))$/', $sql)));
     }
 
     private ?EntityManager $logged = null;

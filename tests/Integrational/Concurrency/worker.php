@@ -17,7 +17,7 @@ use Tests\Integrational\TestKernel;
 
 require dirname(__DIR__, 3).'/vendor/autoload.php';
 
-/** @var array{op: string, id: int, pos?: int} $job */
+/** @var array{op: string, id: int, pos?: int, batch?: bool} $job */
 $job = json_decode($argv[1], true, 512, \JSON_THROW_ON_ERROR);
 
 $kernel = new TestKernel('test', true);
@@ -32,6 +32,9 @@ try {
         } elseif ('title' === $job['op']) {
             $em->find(SimpleSortableEntity::class, $job['id'])->setTitle('t');
         } elseif ('childMove' === $job['op']) {
+            if ($job['batch'] ?? false) {
+                $em->find(CachedChildSortableEntity::class, 2)->setSortOrder(1);
+            }
             $em->find(CachedChildSortableEntity::class, $job['id'])->setSortOrder($job['pos']);
         } else {
             $em->find(SimpleSortableEntity::class, $job['id'])->setSortOrder($job['pos']);
