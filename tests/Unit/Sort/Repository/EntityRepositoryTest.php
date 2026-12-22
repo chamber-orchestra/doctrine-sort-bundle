@@ -99,7 +99,7 @@ final class EntityRepositoryTest extends TestCase
         ]);
 
         $expr = $this->createMock(Expr::class);
-        $expr->method('isNull')->with('n.parent')->willReturn('n.parent IS NULL');
+        $expr->expects(self::once())->method('isNull')->with('n.parent')->willReturn('n.parent IS NULL');
 
         $qb = $this->createMock(QueryBuilder::class);
         $qb->expects(self::once())->method('expr')->willReturn($expr);

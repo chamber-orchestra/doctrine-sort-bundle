@@ -57,14 +57,6 @@ final class DiffHelperTest extends TestCase
 
     public function testChangeSetExtraction(): void
     {
-        $metadata = new ClassMetadata(DiffHelperEntity::class);
-        $metadata->initializeReflection(new RuntimeReflectionService());
-        $metadata->mapField(['fieldName' => 'id', 'type' => 'integer', 'id' => true]);
-        $metadata->mapField(['fieldName' => 'sortOrder', 'type' => 'integer']);
-        $metadata->mapField(['fieldName' => 'group', 'type' => 'string']);
-        $metadata->identifier = ['id'];
-        $metadata->wakeupReflection(new RuntimeReflectionService());
-
         $config = new SortConfiguration();
         $config->mapField('sortOrder', [
             'groupBy' => ['group'],
@@ -79,9 +71,8 @@ final class DiffHelperTest extends TestCase
             'group' => ['a', 'b'],
         ]);
 
-        $em = $this->createMock(EntityManagerInterface::class);
+        $em = $this->createStub(EntityManagerInterface::class);
         $em->method('getUnitOfWork')->willReturn($uow);
-        $em->method('getClassMetadata')->with(DiffHelperEntity::class)->willReturn($metadata);
 
         $extension = $this->createStub(ExtensionMetadataInterface::class);
         $args = new MetadataArgs($em, $extension, $config, new DiffHelperEntity());

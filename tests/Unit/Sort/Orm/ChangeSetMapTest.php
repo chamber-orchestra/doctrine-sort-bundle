@@ -44,7 +44,7 @@ final class ChangeSetMapTest extends TestCase
         ]);
 
         $em = $this->createMock(EntityManagerInterface::class);
-        $em->method('getClassMetadata')->with(ChangeSetMapEntity::class)->willReturn($metadata);
+        $em->expects(self::atLeastOnce())->method('getClassMetadata')->with(ChangeSetMapEntity::class)->willReturn($metadata);
 
         $extension = $this->createStub(ExtensionMetadataInterface::class);
 

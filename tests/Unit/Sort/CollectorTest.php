@@ -50,7 +50,7 @@ final class CollectorTest extends TestCase
         ]);
 
         $em = $this->createMock(EntityManagerInterface::class);
-        $em->method('getClassMetadata')->with(CollectorEntity::class)->willReturn($metadata);
+        $em->expects(self::atLeastOnce())->method('getClassMetadata')->with(CollectorEntity::class)->willReturn($metadata);
 
         $extension = $this->createStub(ExtensionMetadataInterface::class);
         $args = new MetadataArgs($em, $extension, $config, new CollectorEntity());

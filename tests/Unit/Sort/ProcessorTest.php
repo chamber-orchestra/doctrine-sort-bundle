@@ -56,11 +56,11 @@ final class ProcessorTest extends TestCase
             ->method('recomputeSingleEntityChangeSet')
             ->with($metadata, $entity);
 
-        $query = $this->createMock(\Doctrine\ORM\Query::class);
+        $query = $this->createStub(\Doctrine\ORM\Query::class);
         $query->method('setParameter')->willReturnSelf();
         $query->method('getResult')->willReturn([[$entity, 'fresh' => 0]]);
 
-        $em = $this->createMock(EntityManagerInterface::class);
+        $em = $this->createStub(EntityManagerInterface::class);
         $em->method('getUnitOfWork')->willReturn($uow);
         $em->method('createQuery')->willReturn($query);
 
