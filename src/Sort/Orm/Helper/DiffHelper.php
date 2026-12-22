@@ -255,6 +255,12 @@ class DiffHelper
             return true;
         }
 
-        return \array_any($config->getGroupingFields(), static fn (string $field) => isset($set[$field]));
+        foreach ($config->getGroupingFields() as $field) {
+            if (isset($set[$field])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

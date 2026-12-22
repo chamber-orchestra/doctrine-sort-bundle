@@ -31,6 +31,44 @@ class SortSubscriberEntity
 
 final class SortSubscriberTest extends TestCase
 {
+    public function testTransactionScansEachQueueOnceAndDoesNotRetainTheBatch(): void
+    {
+        $subscriber = new class extends SortSubscriber {
+            public array $calls = [0, 0, 0];
+
+            protected function getScheduledEntityInsertions(EntityManagerInterface $em, string $class): array
+            {
+                ++$this->calls[0];
+
+                return [];
+            }
+
+            protected function getScheduledEntityUpdates(EntityManagerInterface $em, string $class): array
+            {
+                ++$this->calls[1];
+
+                return [];
+            }
+
+            protected function getScheduledEntityDeletions(EntityManagerInterface $em, string $class): array
+            {
+                ++$this->calls[2];
+
+                return [];
+            }
+        };
+        $connection = $this->createStub(\Doctrine\DBAL\Connection::class);
+        $connection->method('isTransactionActive')->willReturn(true);
+        $connection->method('getDatabasePlatform')->willReturn(new \Doctrine\DBAL\Platforms\PostgreSQLPlatform());
+        $em = $this->createStub(EntityManagerInterface::class);
+        $em->method('getConnection')->willReturn($connection);
+        for ($i = 1; $i <= 2; ++$i) {
+            $subscriber->onFlush(new \Doctrine\ORM\Event\OnFlushEventArgs($em));
+            self::assertSame([$i, $i, $i], $subscriber->calls);
+            $subscriber->postFlush(new PostFlushEventArgs($em));
+        }
+    }
+
     public function testPostFlushResetsCaches(): void
     {
         $subscriber = new SortSubscriber();

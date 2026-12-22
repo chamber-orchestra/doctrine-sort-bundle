@@ -41,6 +41,10 @@ composer install
 
 **SortSubscriber** (`src/EventSubscriber/SortSubscriber.php`): Extends `AbstractDoctrineListener` from metadata-bundle, registered as a Doctrine listener for `onFlush` and `postFlush` events. On flush: iterates scheduled insertions, updates, and deletions for entities with `SortConfiguration`, collects changes via `Collector`, then calls `Processor` to apply corrections. On post-flush: evicts cache collections/regions from all processed `ChangeSet`s, then resets internal state. Lazily creates `Collector`, `ChangeSetMap`, `Sorter`, and `RepositoryFactory` instances per `ObjectManager` class.
 
+Keep the three scheduled queues local to `onFlush()`. Read each once and reuse `MetadataArgs` for group discovery, locking and collection. In a transaction, filter updates by position and grouping fields before taking locks. Keep both database reads for grouped changes and discard pre-lock row values when refreshing under the lock. Never carry queue entries into another flush or manager.
+
+Use `SortSubscriberTest` to verify queue reads on consecutive flushes and run `ConcurrentSortTest` against a dedicated PostgreSQL database via `SORT_TEST_DB_URL`. For performance comparisons, measure title edits, inserts and reverse ordering at 20, 50 and 100 rows. Verify persisted order and changed values outside the timed `flush()`.
+
 ### Sort Components
 
 **Collector** (`src/Sort/Collector.php`): Readonly class that analyzes entity changes. For insertions: extracts sort order and grouping condition via `DiffHelper`, fixes out-of-range orders. For updates: checks if sort or grouping fields changed via `DiffHelper.hasChangedFields()`, then treats updates as a deletion at old position + insertion at new position. For deletions: records removal at old position. The `fixOrder()` method clamps sort positions to `[1, maxOrder+1]`, treating `0` or `null` as "append to end".

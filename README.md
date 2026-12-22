@@ -150,6 +150,12 @@ class TodoItem implements SortInterface
 
 This means you never need to manually manage gaps, shift items, or renumber sequences — just set the desired position and flush. Multiple reorder operations within a single flush or across multiple flushes in an explicit transaction are fully supported.
 
+### Work per flush
+
+`SortSubscriber` reads the insertion, update and deletion queues once each. Within a transaction it skips sort processing for updates that change neither the position nor any grouping field. Doctrine still writes the other changes. The subscriber reuses the mapping objects only within that flush. Grouped updates and deletions still get a fresh database read after the locks are acquired.
+
+In a local PHP 8.6 and PostgreSQL 18 test on Apple Silicon, the subscriber and MetadataBundle changes together reduced median `flush()` time for 100 title edits from 5.15 to 3.95 ms, for 100 inserts into a group of 100 from 5.10 to 4.83 ms, and for reversing 100 positions from 7.32 to 6.89 ms. Each case used 24 timed flushes per variant within explicit transactions. Timing excluded setup, verification and rollback. At 20 rows, title edits took about 0.85 ms in both versions.
+
 ## Concurrency
 
 Positions are read in `onFlush`, before Doctrine opens its own transaction, so a plain `$em->flush()` cannot

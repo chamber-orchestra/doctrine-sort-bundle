@@ -70,14 +70,30 @@ class SortSubscriber extends AbstractDoctrineListener
         $map = null;
 
         try {
-            $this->lockGroups($em);
-            foreach ($this->getScheduledEntityInsertions($em, $class = SortConfiguration::class) as $arg) {
+            // Snapshot queue membership once. Reuse the same lazy MetadataArgs for
+            // both reads and the collector, never the database rows across a lock.
+            $insertions = $this->getScheduledEntityInsertions($em, SortConfiguration::class);
+            $updates = $this->getScheduledEntityUpdates($em, SortConfiguration::class);
+            $deletions = $this->getScheduledEntityDeletions($em, SortConfiguration::class);
+            if ([] === $insertions && [] === $updates && [] === $deletions) {
+                return;
+            }
+            if ($em->getConnection()->isTransactionActive()) {
+                $diff = $this->getDiffHelper($em);
+                if ([] !== $updates) {
+                    $updates = \array_filter($updates, $diff->hasChangedFields(...));
+                }
+                if ([] !== $insertions || [] !== $updates || [] !== $deletions) {
+                    $this->lockGroups($em, $diff, $insertions, $updates, $deletions);
+                }
+            }
+            foreach ($insertions as $arg) {
                 ($collector ??= $this->getCollector($args))->addInsertion($map ??= $this->getChangeSetMap($args), $arg);
             }
-            foreach ($this->getScheduledEntityUpdates($em, $class) as $arg) {
+            foreach ($updates as $arg) {
                 ($collector ??= $this->getCollector($args))->addUpdateIfNeeded($map ??= $this->getChangeSetMap($args), $arg);
             }
-            foreach ($this->getScheduledEntityDeletions($em, $class) as $arg) {
+            foreach ($deletions as $arg) {
                 ($collector ??= $this->getCollector($args))->addDeletion($map ??= $this->getChangeSetMap($args), $arg);
             }
 
@@ -111,68 +127,51 @@ class SortSubscriber extends AbstractDoctrineListener
      * at the database state, lock the complete set of groups in one stable order, then re-read under the
      * locks: a group that moved in between cannot be locked in order any more, so the flush is refused
      * (before any position is written) and the whole operation must be retried.
+     *
+     * @param MetadataArgs[] $insertions
+     * @param MetadataArgs[] $updates
+     * @param MetadataArgs[] $deletions
      */
-    private function lockGroups(ObjectManager $em): void
+    private function lockGroups(EntityManagerInterface $em, DiffHelper $diff, array $insertions, array $updates, array $deletions): void
     {
-        if (!$em instanceof EntityManagerInterface || !$em->getConnection()->isTransactionActive()) {
-            return;
-        }
-
-        $diff = $this->getDiffHelper($em);
-        $diff->refreshAll($this->scheduledRefreshes($em, true));
-        $this->locker->lock($em, $this->scheduledGroups($em));
-        if ($diff->refreshAll($this->scheduledRefreshes($em, false))) {
+        $diff->refreshAll($this->scheduledRefreshes($updates, $deletions, true));
+        $this->locker->lock($em, $this->scheduledGroups($em, $diff, $insertions, $updates, $deletions));
+        if ($diff->refreshAll($this->scheduledRefreshes($updates, $deletions, false))) {
             throw new RuntimeException('A sorted entity changed its group while the sort groups were being locked; retry the whole transaction.');
         }
     }
 
     /**
-     * @param bool $peek the read before the lock, which only serves to discover the groups to lock: an entity
-     *                   without grouping fields has a single group whatever the row holds, so it is read once, under the lock
+     * @param MetadataArgs[] $updates
+     * @param MetadataArgs[] $deletions
      *
      * @return \Generator<MetadataArgs>
      */
-    private function scheduledRefreshes(EntityManagerInterface $em, bool $peek): \Generator
+    private function scheduledRefreshes(array $updates, array $deletions, bool $peek): \Generator
     {
-        $diff = $this->getDiffHelper($em);
-        $class = SortConfiguration::class;
-        // [scheduled changes, whether an update that touches neither the sort nor a grouping field is skipped:
-        // the collector and the locker ignore it too, so its position is never used]
-        foreach ([
-            [$this->getScheduledEntityUpdates($em, $class), true],
-            [$this->getScheduledEntityDeletions($em, $class), false],
-        ] as [$scheduled, $skipUnchanged]) {
+        foreach ([$updates, $deletions] as $scheduled) {
             foreach ($scheduled as $arg) {
                 /** @var SortConfiguration $config */
                 $config = $arg->configuration;
-                if ($peek && [] === $config->getGroupingFields()) {
-                    continue;
+                // Ungrouped entities need only the read under the lock.
+                if (!$peek || [] !== $config->getGroupingFields()) {
+                    yield $arg;
                 }
-                if ($skipUnchanged && !$diff->hasChangedFields($arg)) {
-                    continue;
-                }
-                yield $arg;
             }
         }
     }
 
     /**
+     * @param MetadataArgs[] $insertions
+     * @param MetadataArgs[] $updates
+     * @param MetadataArgs[] $deletions
+     *
      * @return \Generator<array{0: string, 1: string, 2: array<string, mixed>}>
      */
-    private function scheduledGroups(EntityManagerInterface $em): \Generator
+    private function scheduledGroups(EntityManagerInterface $em, DiffHelper $diff, array $insertions, array $updates, array $deletions): \Generator
     {
-        $diff = $this->getDiffHelper($em);
-        $class = SortConfiguration::class;
-        // [scheduled changes, lock the old group, lock the new group]
-        foreach ([
-            [$this->getScheduledEntityInsertions($em, $class), false, true],
-            [$this->getScheduledEntityUpdates($em, $class), true, true],
-            [$this->getScheduledEntityDeletions($em, $class), true, false],
-        ] as [$scheduled, $old, $new]) {
+        foreach ([[$insertions, false, true], [$updates, true, true], [$deletions, true, false]] as [$scheduled, $old, $new]) {
             foreach ($scheduled as $arg) {
-                if ($old && $new && !$diff->hasChangedFields($arg)) {
-                    continue;
-                }
                 /** @var SortConfiguration $config */
                 $config = $arg->configuration;
                 $table = $em->getClassMetadata($arg->getClassMetadata()->rootEntityName)->getTableName();
