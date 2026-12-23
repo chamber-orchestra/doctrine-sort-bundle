@@ -151,3 +151,7 @@ When writing tests, follow existing patterns: unit tests under `tests/Unit/` mir
 - Point at logs, errors, failing tests — then resolve them
 - Zero context switching required from the user
 - Go fix failing CI tests without being told how
+
+## Regression checks for 8.2.5
+
+Use `RefreshQueryCountTest` alongside `ConcurrentSortTest` to check query counts and correctness. Verify independent title edits, moves between groups and pending inserts. The 256-row batch size applies per query and does not limit a flush.

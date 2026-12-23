@@ -11,6 +11,12 @@
 
 Symfony bundle for automatic sort order management in Doctrine ORM entities. Recalculates sort positions on every `EntityManager::flush()`, keeping ordered lists consistent without manual reindexing. Uses PHP attributes to mark the sort field, supports grouped ordering (e.g., per parent or category), and handles insertions, deletions, and reordering transparently.
 
+## 8.2.5 — Transactional sorting
+
+Transactional flushes read each Doctrine queue once and skip sorting for edits outside the position and grouping fields. Integer identifiers use batched position reads. Keep the explicit transaction around the flush for PostgreSQL group locking.
+
+[Changes since v8.2.4](https://github.com/chamber-orchestra/doctrine-sort-bundle/compare/v8.2.4...v8.2.5)
+
 ## Features
 
 - **Automatic reordering** — sort positions are recalculated on flush, no manual gaps or renumbering needed
